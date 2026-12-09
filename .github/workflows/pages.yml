@@ -1,8 +1,13 @@
 name: Pages
 
 # Write the download page from the repository's releases and deploy it to
-# GitHub Pages. Publish runs this after each release; run it by hand to
-# redeploy the page, for example after editing a release.
+# GitHub Pages, along with the kernel module repository the images install
+# kmod-* packages from. Publish runs this after each release; run it by hand
+# to redeploy the site, for example after editing a release.
+#
+# A deployment replaces the whole site, so the kernel modules come from the
+# releases each time: the kmods-*.tar.gz of each kernel, from its newest
+# release, unpacked to targets/<target>/<subtarget>/kmods/<kernel>/.
 
 on:
   workflow_call:
@@ -28,7 +33,26 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Write the download page
-        run: python3 .github/scripts/pages_index.py site
+        run: |
+          python3 .github/scripts/pages_index.py site
+          cp keys/zyxel-openwrt-nxc2500.pem site/
+
+      - name: Unpack the kernel modules
+        run: |
+          mkdir -p kmods
+          # Newest release first; an older release's tarball of the same
+          # kernel is skipped.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq '.[] | select(.draft | not) | .tag_name as $t | .assets[]
+                  | select(.name | test("^kmods-.*\\.tar\\.gz$")) | "\($t) \(.name)"' |
+          while read -r tag name; do
+            [ -e "kmods/$name" ] && continue
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir kmods
+            tar -C site -xzf "kmods/$name"
+            echo "$name from $tag"
+          done
+          find site/targets -name packages.adb 2>/dev/null || echo "No kernel modules yet"
+          du -sh site
 
       - uses: actions/upload-pages-artifact@v5
         with:

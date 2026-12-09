@@ -7,5 +7,10 @@ include:
   - release
 # The initramfs kernel is the first installation step: boot it from the
 # bootloader with TFTP, then install the sysupgrade image from it.
+#
+# The kernel has another vermagic than the release's, so the image takes its
+# kernel modules from this repository's GitHub Pages, where the Publish
+# workflow puts the ones it builds, signed with the APK_SIGNING_KEY secret.
 diffconfig: |
   CONFIG_TARGET_ROOTFS_INITRAMFS=y
+  CONFIG_VERSION_KMODS_REPO="https://chiouss.github.io/zyxel-openwrt-nxc2500"

@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mark Chiou <chiouss@gmail.com>
+Date: Wed, 9 Dec 2026 16:47:05 +0800
+Subject: [PATCH] base-files: add a separate kernel module repository
+
+A buildbot image points its kmods feed at the release repository, which
+only has kernel modules for the release kernel. An image whose kernel
+has another vermagic, because its device needs other kernel options,
+can't install any kernel module from there.
+
+Add VERSION_KMODS_REPO: when set, the kmods feed of the image is
+<address>/targets/<target>/<subtarget>/kmods/<kernel version> instead,
+and a buildbot image also trusts the build key, as that repository is
+signed with it. The other feeds still use the release repository.
+
+Signed-off-by: Mark Chiou <chiouss@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ include/feeds.mk                   |  4 ++--
+ include/version.mk                 |  3 +++
+ package/base-files/Makefile        |  4 +++-
+ package/base-files/image-config.in | 11 +++++++++++
+ 4 files changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/include/feeds.mk b/include/feeds.mk
+index f484a4e92b..c44a95f352 100644
+--- a/include/feeds.mk
++++ b/include/feeds.mk
+@@ -38,7 +38,7 @@ define FeedSourcesAppendOPKG
+   $(strip $(if $(CONFIG_PER_FEED_REPO), \
+ 	echo 'src/gz %d_base %U/packages/%A/base'; \
+ 	$(if $(CONFIG_BUILDBOT), \
+-		echo 'src/gz %d_kmods %U/targets/%S/kmods/$(LINUX_VERSION)-$(LINUX_RELEASE)-$(LINUX_VERMAGIC)';) \
++		echo 'src/gz %d_kmods $(or $(VERSION_KMODS_REPO),%U)/targets/%S/kmods/$(LINUX_VERSION)-$(LINUX_RELEASE)-$(LINUX_VERMAGIC)';) \
+ 	$(foreach feed,$(FEEDS_AVAILABLE), \
+ 		$(if $(CONFIG_FEED_$(feed)), \
+ 			echo '$(if $(filter m,$(CONFIG_FEED_$(feed))),# )src/gz %d_$(feed) %U/packages/%A/$(feed)';)))) \
+@@ -52,7 +52,7 @@ define FeedSourcesAppendAPK
+   $(strip $(if $(CONFIG_PER_FEED_REPO), \
+ 	echo '%U/packages/%A/base/packages.adb'; \
+ 	$(if $(CONFIG_BUILDBOT), \
+-		echo '%U/targets/%S/kmods/$(LINUX_VERSION)-$(LINUX_RELEASE)-$(LINUX_VERMAGIC)/packages.adb';) \
++		echo '$(or $(VERSION_KMODS_REPO),%U)/targets/%S/kmods/$(LINUX_VERSION)-$(LINUX_RELEASE)-$(LINUX_VERMAGIC)/packages.adb';) \
+ 	$(foreach feed,$(FEEDS_AVAILABLE), \
+ 		$(if $(CONFIG_FEED_$(feed)), \
+ 			echo '$(if $(filter m,$(CONFIG_FEED_$(feed))),# )%U/packages/%A/$(feed)/packages.adb';)))) \
+diff --git a/include/version.mk b/include/version.mk
+index d1b1009a36..f4b10d8d66 100644
+--- a/include/version.mk
++++ b/include/version.mk
+@@ -16,6 +16,7 @@ PKG_CONFIG_DEPENDS += \
+ 	CONFIG_VERSION_NUMBER \
+ 	CONFIG_VERSION_CODE \
+ 	CONFIG_VERSION_REPO \
++	CONFIG_VERSION_KMODS_REPO \
+ 	CONFIG_VERSION_DIST \
+ 	CONFIG_VERSION_MANUFACTURER \
+ 	CONFIG_VERSION_MANUFACTURER_URL \
+@@ -35,6 +36,8 @@ VERSION_CODE:=$(if $(VERSION_CODE),$(VERSION_CODE),r33311-981c978eff)
+ VERSION_REPO:=$(call qstrip,$(CONFIG_VERSION_REPO))
+ VERSION_REPO:=$(if $(VERSION_REPO),$(VERSION_REPO),https://downloads.openwrt.org/releases/25.12.6)
+ 
++VERSION_KMODS_REPO:=$(call qstrip,$(CONFIG_VERSION_KMODS_REPO))
++
+ VERSION_DIST:=$(call qstrip,$(CONFIG_VERSION_DIST))
+ VERSION_DIST:=$(if $(VERSION_DIST),$(VERSION_DIST),OpenWrt)
+ VERSION_DIST_SANITIZED:=$(call sanitize,$(VERSION_DIST))
+diff --git a/package/base-files/Makefile b/package/base-files/Makefile
+index ad4b1edd8d..923b46227d 100644
+--- a/package/base-files/Makefile
++++ b/package/base-files/Makefile
+@@ -121,7 +121,9 @@ endef
+ Build/Compile = $(Build/Compile/Default)
+ 
+ ifneq ($(CONFIG_USE_APK),)
+-ifndef CONFIG_BUILDBOT
++# A buildbot image trusts the release key only, unless its kernel modules
++# come from a repository signed with the build key.
++ifneq ($(if $(CONFIG_BUILDBOT),$(VERSION_KMODS_REPO),y),)
+   define Package/base-files/install-key
+ 	mkdir -p $(1)/etc/apk/keys
+ 	$(CP) $(BUILD_KEY_APK_PUB) $(1)/etc/apk/keys/
+diff --git a/package/base-files/image-config.in b/package/base-files/image-config.in
+index f309b14caf..0a0275cddd 100644
+--- a/package/base-files/image-config.in
++++ b/package/base-files/image-config.in
+@@ -217,6 +217,17 @@ if VERSIONOPT
+ 			 %P .. Product name or "Generic"
+ 			 %h .. Hardware revision or "v0"
+ 
++	config VERSION_KMODS_REPO
++		string
++		prompt "Kernel module repository"
++		help
++			Repository address of the kernel modules, for images whose
++			kernel has another vermagic than the one of the release
++			repository. The kernel module feed is then
++			<address>/targets/<target>/<subtarget>/kmods/<kernel version>,
++			and buildbot images also trust the build key, which signs that
++			repository. Empty uses the release repository.
++
+ 	config VERSION_HOME_URL
+ 		string
+ 		prompt "Release Homepage"

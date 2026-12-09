@@ -25,7 +25,7 @@ on:
       - build.py
       - "patches-*/**"
       - "profiles/**"
-      - "feeds/**"
+      - "keys/**"
       - ".github/scripts/openwrt_release.py"
       - ".github/workflows/verify.yml"
       - ".github/workflows/build.yml"
@@ -132,6 +132,10 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       sha: ${{ github.event.pull_request.head.sha || github.sha }}
+    # Pull requests from forks get no secrets: their images trust a
+    # throwaway key, and Publish doesn't reuse them.
+    secrets:
+      APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
 
   report:
     needs: [patches, build]

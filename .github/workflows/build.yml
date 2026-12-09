@@ -3,6 +3,12 @@ name: Build
 # Builds every device profile at one commit and keeps the images as
 # artifacts of the calling run, one artifact per profile. Called by
 # verify.yml for pull requests and by publish.yml after a merge.
+#
+# With the APK_SIGNING_KEY secret, the build signs its packages with that
+# key, the image trusts it, and the kernel modules are kept as well, as a
+# second artifact per profile (kmods-<profile>) holding a signed apk
+# repository for the Pages site. Without it (pull requests from forks), the
+# build makes its own throwaway key and keeps no kernel modules.
 
 on:
   workflow_call:
@@ -15,6 +21,13 @@ on:
         description: How long to keep the image artifacts
         type: number
         default: 30
+      require-signing-key:
+        description: Fail when the APK_SIGNING_KEY secret isn't available
+        type: boolean
+        default: false
+    secrets:
+      APK_SIGNING_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -69,6 +82,29 @@ jobs:
 
       - name: Configure
         run: ./build.py --setup ${{ matrix.profile }}
+
+      - name: Install the signing key
+        id: key
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          if [ -z "$APK_SIGNING_KEY" ]; then
+            if [ "${{ inputs.require-signing-key }}" = true ]; then
+              echo "::error::The APK_SIGNING_KEY secret isn't set"
+              exit 1
+            fi
+            echo "::notice::No APK_SIGNING_KEY secret: signing with a throwaway key, no kernel modules kept"
+            exit 0
+          fi
+          (umask 077; printf '%s\n' "$APK_SIGNING_KEY" > openwrt/private-key.pem)
+          openssl ec -in openwrt/private-key.pem -pubout -out openwrt/public-key.pem 2>/dev/null
+          # The image trusts this key, so it has to be the one the README
+          # and keys/ publish.
+          if ! cmp -s openwrt/public-key.pem keys/zyxel-openwrt-nxc2500.pem; then
+            echo "::error::APK_SIGNING_KEY doesn't match keys/zyxel-openwrt-nxc2500.pem"
+            exit 1
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Download sources
         run: make -C openwrt -j"$(nproc)" download
@@ -126,6 +162,35 @@ jobs:
           name: ${{ matrix.profile }}
           path: ${{ runner.temp }}/images/
           retention-days: ${{ inputs.retention-days }}
+
+      - name: Collect the kernel modules
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          # The image's kmods feed (distfeeds.list) names the directory:
+          # targets/<target>/<subtarget>/kmods/<kernel version>-<release>-<vermagic>.
+          feeds=$(echo openwrt/build_dir/target-*/root-*/etc/apk/repositories.d/distfeeds.list)
+          dir=$(grep -o 'targets/[^ ]*/kmods/[^/]*' $feeds)
+          [ "$(wc -l <<< "$dir")" = 1 ] || { echo "::error::No single kmods feed in $feeds"; cat $feeds; exit 1; }
+          packages=openwrt/bin/${dir%/kmods/*}/packages
+          out=$RUNNER_TEMP/kmods
+          mkdir -p "$out/$dir"
+          cp "$packages"/kmod-*.apk "$packages"/kernel-*.apk "$out/$dir/"
+          (cd "$out/$dir" && "$GITHUB_WORKSPACE/openwrt/staging_dir/host/bin/apk" mkndx \
+            --root "$GITHUB_WORKSPACE/openwrt" --keys-dir "$GITHUB_WORKSPACE/openwrt" --allow-untrusted \
+            --sign "$GITHUB_WORKSPACE/openwrt/private-key.pem" --output packages.adb *.apk)
+          name=kmods-$(cut -d/ -f2,3 <<< "$dir" | tr / -)-$(basename "$dir").tar.gz
+          tar -C "$out" -czf "$RUNNER_TEMP/$name" targets
+          mkdir "$RUNNER_TEMP/kmods-out"
+          mv "$RUNNER_TEMP/$name" "$RUNNER_TEMP/kmods-out/"
+          echo "$dir: $(ls "$out/$dir" | grep -c '\.apk$') packages, $(du -h "$RUNNER_TEMP/kmods-out/$name" | cut -f1)"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.signed == 'true'
+        with:
+          name: kmods-${{ matrix.profile }}
+          path: ${{ runner.temp }}/kmods-out/
+          retention-days: ${{ inputs.retention-days }}
+          compression-level: 0
 
       - name: Record the result
         if: always()

@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 base_dir = Path(__file__).resolve().parents[2]
-repo = os.environ.get("GITHUB_REPOSITORY", "chiouss/zyxel-openwrt")
+repo = os.environ.get("GITHUB_REPOSITORY", "chiouss/zyxel-openwrt-nxc2500")
 
 
 def readme_models():
@@ -107,7 +107,7 @@ def page(rels):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Zyxel OpenWrt images</title>
+<title>Zyxel NXC2500 OpenWrt images</title>
 <style>
 :root {{ --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --accent: #0969da; --chip: #eef1f4; }}
 @media (prefers-color-scheme: dark) {{
@@ -131,10 +131,14 @@ code {{ font-size: 12px; word-break: break-all; color: var(--muted); }}
 </style>
 </head>
 <body>
-<h1>Zyxel OpenWrt images</h1>
-<p class="lead">OpenWrt builds for Zyxel access points from
-<a href="https://github.com/{e(repo)}">{e(repo)}</a>. Flash a sysupgrade image from OpenWrt,
-or a factory image from the stock firmware.</p>
+<h1>Zyxel NXC2500 OpenWrt images</h1>
+<p class="lead">OpenWrt builds for the Zyxel NXC2500 from
+<a href="https://github.com/{e(repo)}">{e(repo)}</a>. Install the initramfs image first, then
+the sysupgrade image, as the README describes; upgrade with the sysupgrade image.</p>
+<p class="lead">The images install kernel modules (<code>kmod-*</code>) from the apk repository on
+this site under <code>targets/</code>, signed with
+<a href="zyxel-openwrt-nxc2500.pem">this key</a>, and everything else from the OpenWrt
+release.</p>
 {"".join(parts)}
 </body>
 </html>

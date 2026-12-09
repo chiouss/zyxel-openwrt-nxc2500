@@ -1,10 +1,12 @@
 # Zyxel OpenWrt 25.12 overlay: NXC2500
 
 Builds OpenWrt 25.12 for the Zyxel NXC2500 wireless LAN controller. This
-branch (`zyxel_nxc2500`) is split from `main`, which builds the Zyxel access
-points: the NXC2500 needs kernel options that the OpenWrt release kernel
-doesn't have, so its images can't share kernel modules with the release (see
-[Image configuration](#image-configuration)). The layout follows TIP
+repository is split from [zyxel-openwrt](https://github.com/chiouss/zyxel-openwrt),
+which builds the Zyxel access points: the NXC2500 needs kernel options that
+the OpenWrt release kernel doesn't have, so its images can't use the release's
+kernel modules and get their own (see [Kernel modules](#kernel-modules)).
+Images are on the [releases](https://github.com/chiouss/zyxel-openwrt-nxc2500/releases)
+and the [download page](https://chiouss.github.io/zyxel-openwrt-nxc2500/). The layout follows TIP
 OpenWiFi's [wlan-ap](https://github.com/Telecominfraproject/wlan-ap): a pinned
 OpenWrt release, a patch series on top, and per-device profiles.
 
@@ -17,6 +19,7 @@ Current added supported models:
 - `patches-25.12/`: `git am` series applied on top of that tag
 - `profiles/`: one profile per device, plus shared ones (`release`,
   `openwrt-feeds`) that device profiles include
+- `keys/`: the public key of the kernel module repository
 - `build.py`: clones OpenWrt and applies the patches, regenerates them,
   configures the tree for a profile (`feeds.conf`, feeds, `.config`) and
   builds it
@@ -61,12 +64,7 @@ the same packages (LuCI over HTTPS, package manager, attended sysupgrade),
 version settings and all five feeds. The image installs packages from the
 official repositories with `apk`.
 
-Kernel modules (`kmod-*`) are the exception. The NXC2500 needs kernel options
-the release's octeon kernel doesn't have (`NVMEM_BLOCK`,
-`GPIO_GENERIC_PLATFORM`), so its kernel has another vermagic than the release
-and the official `kmod-*` packages don't install. Take them from the build
-instead: it builds all kernel modules, in
-`openwrt/bin/targets/octeon/generic/packages/`.
+Kernel modules (`kmod-*`) are the exception, see below.
 
 Options that only add build outputs (SDK, ImageBuilder, toolchain, SBOM,
 all target-specific packages) are disabled to save build time.
@@ -74,6 +72,43 @@ all target-specific packages) are disabled to save build time.
 Attended sysupgrade and `owut` request images for the device from the
 upstream sysupgrade server, which doesn't know these devices, so upgrade
 by flashing a sysupgrade image from this overlay instead.
+
+## Kernel modules
+
+The NXC2500 needs kernel options the release's octeon kernel doesn't have
+(`NVMEM_BLOCK`, `GPIO_GENERIC_PLATFORM`), so its kernel has another vermagic
+than the release and the official `kmod-*` packages don't install. The
+images take them from this repository instead: the profile sets
+`CONFIG_VERSION_KMODS_REPO` (added by
+`patches-25.12/0004-base-files-add-a-separate-kernel-module-repository.patch`)
+to the GitHub Pages site, so the kmods line of
+`/etc/apk/repositories.d/distfeeds.list` is
+
+```
+https://chiouss.github.io/zyxel-openwrt-nxc2500/targets/octeon/generic/kmods/<kernel>-<release>-<vermagic>/packages.adb
+```
+
+and the image trusts `keys/zyxel-openwrt-nxc2500.pem` (as
+`/etc/apk/keys/public-key.pem`) next to the OpenWrt release key. All other
+packages still come from the OpenWrt release, so `apk add kmod-…` and
+`apk add <package>` both work.
+
+The CI signs the packages with the `APK_SIGNING_KEY` repository secret, the
+private half of that key, and checks it against `keys/`. Each release has the
+kernel modules of its kernel as `kmods-octeon-generic-<kernel>.tar.gz`, and
+the Pages workflow unpacks the newest one of each kernel to the site, so
+images of earlier releases keep finding theirs while their kernel's tarball
+is on one of the last 30 releases.
+
+Local builds sign with the key in `openwrt/private-key.pem`, which OpenWrt
+generates when it's missing, and their images trust that key instead: they
+can't install the published kernel modules, only the ones from the same
+build in `openwrt/bin/targets/octeon/generic/packages/`.
+
+Replacing the key means new images no longer trust the old one: put the new
+public key in `keys/`, set the secret, and publish a release. Pages keeps
+only the newest tarball of each kernel, so images of older releases with the
+same kernel then reject its kernel modules until they're upgraded.
 
 ## Installing on the NXC2500
 
