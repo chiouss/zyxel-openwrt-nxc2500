@@ -1,0 +1,11 @@
+---
+profile: zyxel_nxc2500
+target: octeon
+subtarget: generic
+description: Build image for the Zyxel NXC2500
+include:
+  - release
+# The initramfs kernel is the first installation step: boot it from the
+# bootloader with TFTP, then install the sysupgrade image from it.
+diffconfig: |
+  CONFIG_TARGET_ROOTFS_INITRAMFS=y

@@ -155,8 +155,7 @@ jobs:
             if [ "${{ needs.patches.outputs.ok }}" = "true" ]; then
               echo "| Device | Build |"
               echo "|---|---|"
-              for p in zyxel_nwa110ax zyxel_nwa1123acv3 zyxel_nwa210ax zyxel_nwa220ax-6e \
-                       zyxel_wac500h zyxel_wax300h zyxel_wax640s-6e zyxel_wax650s; do
+              for p in zyxel_nxc2500; do
                 s=$(cat "results/$p" 2>/dev/null || echo "not run")
                 case "$s" in success) s="✅ built";; failure) s="❌ failed";; esac
                 echo "| \`$p\` | $s |"

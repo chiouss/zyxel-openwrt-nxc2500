@@ -1,0 +1,576 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mark Chiou <chiouss@gmail.com>
+Date: Tue, 8 Dec 2026 20:30:06 +0800
+Subject: [PATCH] octeon: add support for Zyxel NXC2500
+
+The Zyxel NXC2500 is a wireless LAN controller based on a Cavium OCTEON
+II CN6120 with six Gigabit Ethernet ports.
+
+Hardware
+--------
+SoC:     Cavium OCTEON II CN6120, 2 cores at 600 MHz, IO clock 400 MHz
+RAM:     1 GiB DDR3
+FLASH:   eMMC, 4G (all bootloader stages, MRD, Zyxel firmware), no NOR
+ETH:     GMX1 in SGMII mode on QLM0:
+         - port 0: QCA8327 switch port 0 (ge2-ge6 on switch
+           ports 1-5, their PHYs at MDIO addresses 0-4)
+         - port 1: Atheros AR8033 PHY at MDIO address 5 (ge1)
+RTC:     NXP PCF8563 on TWSI0
+USB:     1x USB 2.0
+UART:    115200 8N1
+Other:   Altera CPLD on boot bus CS7 (switch reset, system LED)
+
+The board boots from the eMMC: an OCTEON stage 1 loader starts a
+generic OCTEON SDK 2.3.0 U-Boot, which loads Zyxel's stage 3 U-Boot
+from the first partition. That one has Zyxel's "AT" debug commands. It
+passes the device tree of the Cavium EBB6100 reference board, so the
+kernel carries its own device tree appended to the ELF image. The
+kernel does not fill in the UART clock for an appended device tree,
+so the device tree sets it to the IO clock.
+
+The bootloader does not pass the MAC address either, only the OCTEON
+default 00:de:ad:... one. The address is read from the Manufacturer
+Related Data, the last 240 bytes of the file mrd_NXC2500 on the vfat
+partition 3 of the eMMC, through a block device NVMEM cell. The
+octeon target now enables NVMEM_BLOCK for it.
+
+The switch, labelled AR8327 by Zyxel, is a QCA8327 (chip ID 0x1204) and
+is driven by qca8k as a DSA switch behind the first SGMII port. Its port
+PHYs only answer after a reset of the switch, which is bit 7 of the
+first CPLD register: that register is described as a generic MMIO GPIO
+controller (the octeon target now enables GPIO_GENERIC_PLATFORM) and
+used as the reset of the MDIO bus, so the PHYs are reset before the
+bus is scanned. They are then reached directly on the OCTEON MDIO bus,
+as the Zyxel firmware does: through the MDIO master of the switch
+every access timed out. Patch 703 lets DSA find the conduit port: the
+staging OCTEON Ethernet driver kept the device tree node of the port
+netdevs to itself.
+
+The SGMII link to the switch is set up as the Zyxel firmware does it: a
+fixed 1 Gbit/s full duplex link without in-band autonegotiation, on
+which the switch samples the receive clock on its falling edge. This
+needs the two previous commits: the switch SerDes PLL, RX and TX
+enables cleared (patch 704) and autonegotiation off in the OCTEON PCS
+(patch 705). Without either, the link carries no frames.
+
+Ports are named after the front panel (P1-P6, ge1-ge6 in the Zyxel
+firmware), lan1 to lan6. The NXC2500 is a network appliance, not a
+router, so like the Zyxel access points all ports are bridged into
+the LAN, which is a DHCP client, and all use the MAC address of the
+unit.
+
+Installation
+------------
+OpenWrt keeps the Zyxel partition layout and uses the partitions of
+the Zyxel firmware:
+- p5: the first sector holds the Zyxel version header, which the
+  bootloader reads too and which is kept. The bootloader loads the
+  kernel from the second sector on: a legacy uImage of the
+  LZMA-compressed ELF kernel, like the Zyxel one.
+- p6: squashfs root file system, followed by the overlay.
+The bootloader, MyZyXEL, MRD and the Zyxel recovery kernel (p4) are
+not touched. The kernel command line is built into the kernel.
+sysupgrade writes the root file system and keeps the configuration
+with emmc.sh, so the octeon target now has the emmc feature.
+
+1. Connect to the serial console and enter the debug mode of the
+   bootloader during boot.
+2. Set the board and server addresses with ATNA and ATNS, then boot
+   the initramfs image from TFTP:
+     ATZZ tftpboot 0x20000000 openwrt-octeon-generic-zyxel_nxc2500-initramfs-kernel.bin
+     ATZZ bootoctlinux 0x20000000 numcores=2
+3. Copy the sysupgrade image to /tmp and install it:
+     sysupgrade -n /tmp/openwrt-octeon-generic-zyxel_nxc2500-squashfs-sysupgrade.tar
+
+Signed-off-by: Mark Chiou <chiouss@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ target/linux/octeon/Makefile                  |   2 +-
+ .../octeon/base-files/etc/board.d/01_network  |   3 +
+ .../octeon/base-files/lib/preinit/01_sysinfo  |   3 +-
+ .../octeon/base-files/lib/upgrade/platform.sh |  43 ++-
+ target/linux/octeon/config-6.12               |   4 +
+ .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 256 ++++++++++++++++++
+ target/linux/octeon/image/Makefile            |  27 ++
+ ...teon-set-the-netdev-device-tree-node.patch |  24 ++
+ 8 files changed, 358 insertions(+), 4 deletions(-)
+ create mode 100644 target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
+ create mode 100644 target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
+
+diff --git a/target/linux/octeon/Makefile b/target/linux/octeon/Makefile
+index f31badfbb6..fd42c609f9 100644
+--- a/target/linux/octeon/Makefile
++++ b/target/linux/octeon/Makefile
+@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
+ ARCH:=mips64
+ BOARD:=octeon
+ BOARDNAME:=Cavium Networks Octeon
+-FEATURES:=squashfs ramdisk pci usb
++FEATURES:=squashfs ramdisk pci usb emmc
+ CPU_TYPE:=octeonplus
+ 
+ KERNEL_PATCHVER:=6.12
+diff --git a/target/linux/octeon/base-files/etc/board.d/01_network b/target/linux/octeon/base-files/etc/board.d/01_network
+index 10af4e8d41..d45f48afd5 100644
+--- a/target/linux/octeon/base-files/etc/board.d/01_network
++++ b/target/linux/octeon/base-files/etc/board.d/01_network
+@@ -21,6 +21,9 @@ ubnt,edgerouter-6p)
+ cisco,vedge1000)
+ 	ucidef_set_interfaces_lan_wan "mgmt0" "lan0"
+ 	;;
++zyxel,nxc2500)
++	ucidef_set_interface_lan "lan1 lan2 lan3 lan4 lan5 lan6" "dhcp"
++	;;
+ *)
+ 	ucidef_set_interfaces_lan_wan "eth0" "eth1"
+ 	;;
+diff --git a/target/linux/octeon/base-files/lib/preinit/01_sysinfo b/target/linux/octeon/base-files/lib/preinit/01_sysinfo
+index 53ac1fe63a..4fc85533ac 100644
+--- a/target/linux/octeon/base-files/lib/preinit/01_sysinfo
++++ b/target/linux/octeon/base-files/lib/preinit/01_sysinfo
+@@ -9,7 +9,8 @@ do_sysinfo_octeon() {
+ 	# same supposedly unique board ID as the EdgeRouter. This is bad, so
+ 	# we override what cpuinfo gives us using the device tree as a hint.
+ 	case "$of_machine" in
+-	"cisco,vedge1000"*)
++	"cisco,vedge1000"*|\
++	"zyxel,nxc2500"*)
+ 		return 0
+ 	esac
+ 
+diff --git a/target/linux/octeon/base-files/lib/upgrade/platform.sh b/target/linux/octeon/base-files/lib/upgrade/platform.sh
+index 62f97e86e4..ba7215476a 100755
+--- a/target/linux/octeon/base-files/lib/upgrade/platform.sh
++++ b/target/linux/octeon/base-files/lib/upgrade/platform.sh
+@@ -45,8 +45,40 @@ platform_copy_config_helper() {
+ 	umount /mnt
+ }
+ 
++zyxel_nxc2500_do_upgrade() {
++	local tar_file="$1"
++	local kernel=/dev/mmcblk0p5
++	local board_dir=$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')
++	board_dir=${board_dir%/}
++
++	if ! type emmc_upgrade_tar >/dev/null 2>&1; then
++		echo "emmc_upgrade_tar not found, not upgrading"
++		return 1
++	fi
++
++	# The first sector of the kernel partition holds the Zyxel version
++	# header, which the boot loader reads too: keep it, the boot loader
++	# loads the uImage from the second sector on.
++	dd if=/dev/zero of="$kernel" bs=512 seek=1 count=1
++	sync
++
++	export EMMC_ROOT_DEV=/dev/mmcblk0p6
++	emmc_upgrade_tar "$tar_file"
++	if [ "${EMMC_ROOTFS_BLOCKS:-0}" -eq 0 ]; then
++		echo "Writing the root file system failed, not writing the kernel"
++		return 1
++	fi
++
++	tar xf "$tar_file" "$board_dir/kernel" -O | \
++		dd of="$kernel" bs=512 seek=1
++	sync
++}
++
+ platform_copy_config() {
+ 	case "$(board_name)" in
++	zyxel,nxc2500)
++		emmc_copy_config
++		;;
+ 	ubnt,erlite|\
+ 	ubnt,usg)
+ 		platform_copy_config_helper /dev/sda1 vfat
+@@ -118,9 +150,15 @@ platform_do_flash() {
+ platform_do_upgrade() {
+ 	local tar_file="$1"
+ 	local board=$(board_name)
+-	local rootfs="$(platform_get_rootfs)"
++	local rootfs
+ 	local kernel=
+ 
++	if [ "$board" = "zyxel,nxc2500" ]; then
++		zyxel_nxc2500_do_upgrade "$tar_file"
++		return
++	fi
++
++	rootfs="$(platform_get_rootfs)"
+ 	if [ ! -b "${rootfs}" ] && [ "${board}" = "cisco,vedge1000" ]; then
+ 		# Default to the built-in USB disk for N821
+ 		rootfs="$(platform_get_n821_disk 2)"
+@@ -166,7 +204,8 @@ platform_check_image() {
+ 	ubnt,edgerouter-6p | \
+ 	ubnt,erlite | \
+ 	ubnt,usg | \
+-	cisco,vedge1000)
++	cisco,vedge1000 | \
++	zyxel,nxc2500)
+ 		local kernel_length=$(tar xf $tar_file $board_dir/kernel -O | wc -c 2> /dev/null)
+ 		local rootfs_length=$(tar xf $tar_file $board_dir/root -O | wc -c 2> /dev/null)
+ 		[ "$kernel_length" = 0 -o "$rootfs_length" = 0 ] && {
+diff --git a/target/linux/octeon/config-6.12 b/target/linux/octeon/config-6.12
+index 563388d592..e39a872cc0 100644
+--- a/target/linux/octeon/config-6.12
++++ b/target/linux/octeon/config-6.12
+@@ -14,6 +14,7 @@ CONFIG_ATA=y
+ CONFIG_BLK_DEV_LOOP=y
+ CONFIG_BLK_DEV_SD=y
+ CONFIG_BLK_MQ_PCI=y
++CONFIG_BLOCK_NOTIFIERS=y
+ CONFIG_BUFFER_HEAD=y
+ CONFIG_BUILTIN_DTB=y
+ CONFIG_CAVIUM_CN63XXP1=y
+@@ -110,6 +111,8 @@ CONFIG_GENERIC_SMP_IDLE_THREAD=y
+ CONFIG_GENERIC_TIME_VSYSCALL=y
+ CONFIG_GLOB=y
+ CONFIG_GPIO_CDEV=y
++CONFIG_GPIO_GENERIC=y
++CONFIG_GPIO_GENERIC_PLATFORM=y
+ CONFIG_GPIO_OCTEON=y
+ CONFIG_GRO_CELLS=y
+ CONFIG_HARDWARE_WATCHPOINTS=y
+@@ -180,6 +183,7 @@ CONFIG_NO_GENERIC_PCI_IOPORT_MAP=y
+ CONFIG_NR_CPUS=16
+ CONFIG_NR_CPUS_DEFAULT_64=y
+ CONFIG_NVMEM=y
++CONFIG_NVMEM_BLOCK=y
+ CONFIG_NVMEM_LAYOUTS=y
+ CONFIG_NVMEM_SYSFS=y
+ CONFIG_OCTEON_ETHERNET=y
+diff --git a/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
+new file mode 100644
+index 0000000000..b1b89a1157
+--- /dev/null
++++ b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
+@@ -0,0 +1,256 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
++
++/include/ "octeon_3xxx.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++
++/ {
++	compatible = "zyxel,nxc2500";
++	model = "Zyxel NXC2500";
++
++	aliases {
++		/* the OCTEON Ethernet driver finds its ports through it */
++		pip = &pip;
++		serial0 = &uart0;
++	};
++
++	soc@0 {
++		/*
++		 * Register 0 of the Altera CPLD on boot bus chip select 7, as
++		 * mapped by the bootloader. Bit 7 is the reset of the AR8327
++		 * switch (active low).
++		 */
++		cpld0: gpio@1d000000 {
++			compatible = "wd,mbl-gpio";
++			reg = <0x0 0x1d000000 0x0 0x1>;
++			reg-names = "dat";
++			gpio-controller;
++			#gpio-cells = <2>;
++		};
++
++		smi0: mdio@1180000001800 {
++			/*
++			 * The PHYs of the AR8327 switch only answer after a reset
++			 * of the switch. They are reached directly on this bus,
++			 * as the Zyxel firmware does: through the MDIO master of
++			 * the switch every access timed out.
++			 */
++			reset-gpios = <&cpld0 7 GPIO_ACTIVE_LOW>;
++			reset-delay-us = <20000>;
++			reset-post-delay-us = <20000>;
++
++			swphy0: ethernet-phy@0 {
++				reg = <0>;
++			};
++
++			swphy1: ethernet-phy@1 {
++				reg = <1>;
++			};
++
++			swphy2: ethernet-phy@2 {
++				reg = <2>;
++			};
++
++			swphy3: ethernet-phy@3 {
++				reg = <3>;
++			};
++
++			swphy4: ethernet-phy@4 {
++				reg = <4>;
++			};
++
++			phy5: ethernet-phy@5 {
++				/* Atheros AR8033, SGMII to copper (ge1) */
++				reg = <5>;
++			};
++
++			switch@10 {
++				compatible = "qca,qca8327";
++				reg = <0x10>;
++
++				ports {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					port@0 {
++						reg = <0>;
++						ethernet = <&cpu_eth>;
++						phy-mode = "sgmii";
++						qca,sgmii-rxclk-falling-edge;
++
++						fixed-link {
++							speed = <1000>;
++							full-duplex;
++						};
++					};
++
++					port@1 {
++						reg = <1>;
++						label = "lan2";
++						phy-mode = "gmii";
++						phy-handle = <&swphy0>;
++					};
++
++					port@2 {
++						reg = <2>;
++						label = "lan3";
++						phy-mode = "gmii";
++						phy-handle = <&swphy1>;
++					};
++
++					port@3 {
++						reg = <3>;
++						label = "lan4";
++						phy-mode = "gmii";
++						phy-handle = <&swphy2>;
++					};
++
++					port@4 {
++						reg = <4>;
++						label = "lan5";
++						phy-mode = "gmii";
++						phy-handle = <&swphy3>;
++					};
++
++					port@5 {
++						reg = <5>;
++						label = "lan6";
++						phy-mode = "gmii";
++						phy-handle = <&swphy4>;
++					};
++				};
++			};
++		};
++
++		pip: pip@11800a0000000 {
++			/* GMX0 (QLM2) is not used */
++			/delete-node/ interface@0;
++
++			/* GMX1 runs SGMII on QLM0 */
++			interface@1 {
++				cpu_eth: ethernet@0 {
++					/* SGMII to port 0 of the AR8327 switch */
++					compatible = "cavium,octeon-3860-pip-port";
++					reg = <0x0>;
++					nvmem-cells = <&macaddr_mrd 0>;
++					nvmem-cell-names = "mac-address";
++
++					fixed-link {
++						speed = <1000>;
++						full-duplex;
++					};
++				};
++
++				ethernet@1 {
++					compatible = "cavium,octeon-3860-pip-port";
++					reg = <0x1>;
++					/* same address as the switch ports, all are bridged */
++					nvmem-cells = <&macaddr_mrd 0>;
++					nvmem-cell-names = "mac-address";
++					label = "lan1";
++					phy-handle = <&phy5>;
++				};
++			};
++		};
++
++		serial@1180000000800 {
++			/* IO clock, the kernel does not fill it in for an appended DTB */
++			clock-frequency = <400000000>;
++		};
++
++		twsi0: i2c@1180000001000 {
++			rtc@51 {
++				compatible = "nxp,pcf8563";
++				reg = <0x51>;
++			};
++		};
++
++		mmc0: mmc@1180000002000 {
++			compatible = "cavium,octeon-6130-mmc";
++			reg = <0x11800 0x2000 0x00 0x100>,
++			      <0x11800 0x168 0x00 0x20>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++			interrupts = <0x01 0x13>, <0x00 0x3f>;
++
++			mmc-slot@0 {
++				/* soldered eMMC */
++				compatible = "cavium,octeon-6130-mmc-slot";
++				reg = <0>;
++				voltage-ranges = <3300 3300>;
++				max-frequency = <20000000>;
++				bus-width = <8>;
++				non-removable;
++
++				card@0 {
++					compatible = "mmc-card";
++					reg = <0>;
++
++					block {
++						compatible = "block-device";
++
++						partitions {
++							/*
++							 * The vfat partition with the Manufacturer
++							 * Related Data, the last 240 bytes of the
++							 * file mrd_NXC2500. The bootloader does not
++							 * pass the MAC address it holds.
++							 */
++							block-partition-mrd {
++								partno = <3>;
++
++								nvmem-layout {
++									compatible = "fixed-layout";
++									#address-cells = <1>;
++									#size-cells = <1>;
++
++									macaddr_mrd: macaddr@305f8 {
++										compatible = "mac-base";
++										reg = <0x305f8 0x6>;
++										#nvmem-cell-cells = <1>;
++									};
++								};
++							};
++						};
++					};
++				};
++			};
++		};
++
++		bootbus: bootbus@1180000000000 {
++			/* No NOR flash: the board boots from the eMMC */
++			/delete-node/ cavium,cs-config@0;
++			/delete-node/ cavium,cs-config@4;
++			/delete-node/ cavium,cs-config@5;
++			/delete-node/ cavium,cs-config@6;
++			/delete-node/ nor@0,0;
++		};
++
++		uctl@118006f000000 {
++			compatible = "cavium,octeon-6335-uctl";
++			reg = <0x11800 0x6f000000 0x00 0x100>;
++			ranges;
++			#address-cells = <2>;
++			#size-cells = <2>;
++			refclk-frequency = <12000000>;
++			refclk-type = "crystal";
++
++			ehci@16f0000000000 {
++				compatible = "cavium,octeon-6335-ehci", "usb-ehci";
++				reg = <0x16f00 0x00 0x00 0x100>;
++				interrupts = <0x00 0x38>;
++				big-endian-regs;
++			};
++
++			ohci@16f0000000400 {
++				compatible = "cavium,octeon-6335-ohci", "usb-ohci";
++				reg = <0x16f00 0x400 0x00 0x100>;
++				interrupts = <0x00 0x38>;
++				big-endian-regs;
++			};
++		};
++	};
++};
++
++/* CN3xxx USB block, CN6xxx has the UCTL one above */
++/delete-node/ &usbn;
+diff --git a/target/linux/octeon/image/Makefile b/target/linux/octeon/image/Makefile
+index 7b20247f1f..7c211ae44e 100644
+--- a/target/linux/octeon/image/Makefile
++++ b/target/linux/octeon/image/Makefile
+@@ -14,6 +14,17 @@ define Build/strip-kernel
+ 	$(TARGET_CROSS)strip -R .notes $@ -o $@.stripped && mv $@.stripped $@
+ endef
+ 
++# Legacy uImage holding the LZMA-compressed ELF kernel, as built by the Zyxel
++# firmware: the boot loader uncompresses it to 0x05000000 and loads the ELF.
++define Build/zyxel-uimage-elf
++	entry=$$($(TARGET_CROSS)readelf -h $@ | \
++		awk '/Entry point/ { print substr($$4, length($$4) - 7) }'); \
++	$(STAGING_DIR_HOST)/bin/lzma e $@ -lc1 -lp2 -pb2 $@.lzma && \
++	mkimage -A mips -O linux -T kernel -C lzma -a 0x05000000 -e 0x$$entry \
++		-n '$(VERSION_DIST) Linux-$(LINUX_VERSION)' -d $@.lzma $@.new && \
++	mv $@.new $@ && rm -f $@.lzma
++endef
++
+ DTS_DIR := $(DTS_DIR)/cavium-octeon
+ 
+ define Device/Default
+@@ -120,4 +131,20 @@ define Device/cisco_vedge1000
+ endef
+ TARGET_DEVICES += cisco_vedge1000
+ 
++define Device/zyxel_nxc2500
++  DEVICE_VENDOR := Zyxel
++  DEVICE_MODEL := NXC2500
++  DEVICE_DTS := cn60xx_zyxel_nxc2500
++  DEVICE_PACKAGES += kmod-dsa-qca8k kmod-phy-qca83xx kmod-rtc-pcf8563
++  KERNEL := kernel-bin | patch-cmdline | append-dtb-elf | zyxel-uimage-elf
++  KERNEL_INITRAMFS := kernel-bin | append-dtb-elf
++  KERNEL_DEPENDS := $$(wildcard $(DTS_DIR)/$(DEVICE_DTS).dts)
++  CMDLINE := -root=/dev/mmcblk0p6 rootfstype=squashfs rootwait
++  # No padding after the root file system: the configuration backup is
++  # stored where fstools looks for the overlay.
++  IMAGE/sysupgrade.tar/squashfs := append-rootfs | \
++	sysupgrade-tar rootfs=$$$$@ | append-metadata
++endef
++TARGET_DEVICES += zyxel_nxc2500
++
+ $(eval $(call BuildImage))
+diff --git a/target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch b/target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
+new file mode 100644
+index 0000000000..3757be5adc
+--- /dev/null
++++ b/target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
+@@ -0,0 +1,24 @@
++From: Mark Chiou <chiouss@gmail.com>
++Date: Tue, 8 Dec 2026 21:00:00 +0800
++Subject: [PATCH] staging: octeon: set the device tree node of the port netdevs
++
++The driver keeps the device tree node of each PIP port in its private
++data only, and the netdevs get the platform device of the PIP as their
++parent. of_find_net_device_by_node() therefore never finds a port, so a
++DSA switch whose CPU port points at it with "ethernet = <&...>" cannot
++find its conduit and probing defers forever.
++
++Set the node of each port netdev, like other Ethernet drivers do.
++
++Signed-off-by: Mark Chiou <chiouss@gmail.com>
++--- a/drivers/staging/octeon/ethernet.c
+++++ b/drivers/staging/octeon/ethernet.c
++@@ -869,6 +869,8 @@
++ 			priv->netdev = dev;
++ 			priv->of_node = cvm_oct_node_for_port(pip, interface,
++ 							      port_index);
+++			/* Let DSA find the port as a conduit by its node */
+++			dev->dev.of_node = priv->of_node;
++ 
++ 			INIT_DELAYED_WORK(&priv->port_periodic_work,
++ 					  cvm_oct_periodic_worker);

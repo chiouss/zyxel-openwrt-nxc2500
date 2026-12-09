@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mark Chiou <chiouss@gmail.com>
+Date: Wed, 9 Dec 2026 15:56:11 +0800
+Subject: [PATCH] octeon: force the speed of SGMII fixed links
+
+cvmx_helper_link_set() always enables SGMII autonegotiation in the PCS
+and waits for it to complete, then carries on when it does not. The
+link partner of a fixed link, such as the CPU port of a switch, does
+not negotiate: autonegotiation never completes, the PCS link stays down
+and no frames pass.
+
+Add a kernel patch that turns autonegotiation off when the PHY of an
+SGMII port is a fixed link, once the link is set up, and forces the
+speed and duplex of the fixed link with a PCS reset. The Zyxel firmware
+of the NXC2500 does the same for the SGMII link to its QCA8327 switch.
+
+Other octeon boards with a fixed link use RGMII and are not affected.
+
+Signed-off-by: Mark Chiou <chiouss@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ...force-the-speed-of-SGMII-fixed-links.patch | 73 +++++++++++++++++++
+ 1 file changed, 73 insertions(+)
+ create mode 100644 target/linux/octeon/patches-6.12/705-staging-octeon-force-the-speed-of-SGMII-fixed-links.patch
+
+diff --git a/target/linux/octeon/patches-6.12/705-staging-octeon-force-the-speed-of-SGMII-fixed-links.patch b/target/linux/octeon/patches-6.12/705-staging-octeon-force-the-speed-of-SGMII-fixed-links.patch
+new file mode 100644
+index 0000000000..7172feadf3
+--- /dev/null
++++ b/target/linux/octeon/patches-6.12/705-staging-octeon-force-the-speed-of-SGMII-fixed-links.patch
+@@ -0,0 +1,73 @@
++From: Mark Chiou <chiouss@gmail.com>
++Date: Wed, 9 Dec 2026 15:00:00 +0800
++Subject: [PATCH] staging: octeon: force the speed of SGMII fixed links
++
++cvmx_helper_link_set() always enables SGMII autonegotiation in the PCS
++and waits for it to complete, then carries on when it does not. The
++link partner of a fixed link, such as the CPU port of a switch, does
++not negotiate: autonegotiation never completes, the PCS link stays down
++and no frames pass.
++
++When the PHY of an SGMII port is a fixed link, turn autonegotiation off
++once the link is set up and force the speed and duplex of the fixed
++link, with a PCS reset. The vendor firmware of the Zyxel NXC2500 does
++the same for its QCA8327 switch.
++
++Signed-off-by: Mark Chiou <chiouss@gmail.com>
++--- a/drivers/staging/octeon/octeon-ethernet.h
+++++ b/drivers/staging/octeon/octeon-ethernet.h
++@@ -28,6 +28,7 @@
++ #include <asm/octeon/cvmx-ipd.h>
++ #include <asm/octeon/cvmx-ipd-defs.h>
++ #include <asm/octeon/cvmx-npi-defs.h>
+++#include <asm/octeon/cvmx-pcsx-defs.h>
++ #include <asm/octeon/cvmx-pip.h>
++ #include <asm/octeon/cvmx-pko.h>
++ #include <asm/octeon/cvmx-pow.h>
++--- a/drivers/staging/octeon/ethernet-mdio.c
+++++ b/drivers/staging/octeon/ethernet-mdio.c
++@@ -76,6 +76,35 @@ void cvm_oct_note_carrier(struct octeon_
++ 	}
++ }
++ 
+++/*
+++ * The link partner of a fixed link, such as a switch, does not negotiate on
+++ * the SGMII link: the autonegotiation that cvmx_helper_link_set() starts
+++ * never completes and the PCS link stays down. Turn it off and force the
+++ * speed and duplex of the fixed link instead.
+++ */
+++static void cvm_oct_sgmii_force_link(struct octeon_ethernet *priv,
+++				     union cvmx_helper_link_info li)
+++{
+++	int interface = INTERFACE(priv->port);
+++	int index = INDEX(priv->port);
+++	union cvmx_pcsx_mrx_control_reg control_reg;
+++
+++	if (!li.s.link_up ||
+++	    cvmx_helper_interface_get_mode(interface) !=
+++	    CVMX_HELPER_INTERFACE_MODE_SGMII)
+++		return;
+++
+++	control_reg.u64 =
+++		cvmx_read_csr(CVMX_PCSX_MRX_CONTROL_REG(index, interface));
+++	control_reg.s.an_en = 0;
+++	control_reg.s.spdmsb = li.s.speed == 1000;
+++	control_reg.s.spdlsb = li.s.speed == 100;
+++	control_reg.s.dup = li.s.full_duplex;
+++	control_reg.s.reset = 1;
+++	cvmx_write_csr(CVMX_PCSX_MRX_CONTROL_REG(index, interface),
+++		       control_reg.u64);
+++}
+++
++ void cvm_oct_adjust_link(struct net_device *dev)
++ {
++ 	struct octeon_ethernet *priv = netdev_priv(dev);
++@@ -96,6 +125,8 @@ void cvm_oct_adjust_link(struct net_devi
++ 	if (priv->last_link != dev->phydev->link) {
++ 		priv->last_link = dev->phydev->link;
++ 		cvmx_helper_link_set(priv->port, link_info);
+++		if (phy_is_pseudo_fixed_link(dev->phydev))
+++			cvm_oct_sgmii_force_link(priv, link_info);
++ 		cvm_oct_note_carrier(priv, link_info);
++ 	}
++ }

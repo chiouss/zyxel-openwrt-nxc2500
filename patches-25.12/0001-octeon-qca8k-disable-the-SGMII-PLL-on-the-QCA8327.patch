@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mark Chiou <chiouss@gmail.com>
+Date: Wed, 9 Dec 2026 15:56:11 +0800
+Subject: [PATCH] octeon: qca8k: disable the SGMII PLL on the QCA8327
+
+The qca8k binding says the SGMII PLL must not be enabled on the
+QCA8327, otherwise its SGMII port does not work, and the driver ignores
+"qca,sgmii-enable-pll" there. But the driver only ever sets the PLL, RX
+and TX enable bits of the SGMII control register, and never clears
+them.
+
+The QCA8327 revision 4 of the Zyxel NXC2500 comes out of reset with all
+three set: its SGMII CPU port then gets a signal, but passes no frames
+in either direction. The Zyxel firmware writes them to zero.
+
+Add a kernel patch that clears them on the QCA8327 when the PLL is not
+requested. It is an octeon patch for now, as the NXC2500 is the only
+board known to need it.
+
+Signed-off-by: Mark Chiou <chiouss@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ...disable-the-SGMII-PLL-on-the-QCA8327.patch | 36 +++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+ create mode 100644 target/linux/octeon/patches-6.12/704-net-dsa-qca8k-disable-the-SGMII-PLL-on-the-QCA8327.patch
+
+diff --git a/target/linux/octeon/patches-6.12/704-net-dsa-qca8k-disable-the-SGMII-PLL-on-the-QCA8327.patch b/target/linux/octeon/patches-6.12/704-net-dsa-qca8k-disable-the-SGMII-PLL-on-the-QCA8327.patch
+new file mode 100644
+index 0000000000..90ac98b662
+--- /dev/null
++++ b/target/linux/octeon/patches-6.12/704-net-dsa-qca8k-disable-the-SGMII-PLL-on-the-QCA8327.patch
+@@ -0,0 +1,36 @@
++From: Mark Chiou <chiouss@gmail.com>
++Date: Wed, 9 Dec 2026 15:00:00 +0800
++Subject: [PATCH] net: dsa: qca8k: disable the SGMII PLL on the QCA8327
++
++The binding says the SGMII PLL must not be enabled on the QCA8327,
++otherwise the SGMII port does not work, and the driver rejects
++"qca,sgmii-enable-pll" there. But it only ever sets the PLL, RX and TX
++enable bits of the SGMII control register, and never clears them.
++
++A QCA8327 revision 4 (Zyxel NXC2500) comes out of reset with all three
++set: its SGMII CPU port then gets a signal but passes no frames in
++either direction. Its vendor firmware writes them to zero.
++
++Clear them on the QCA8327 when the PLL is not requested.
++
++Signed-off-by: Mark Chiou <chiouss@gmail.com>
++--- a/drivers/net/dsa/qca/qca8k-8xxx.c
+++++ b/drivers/net/dsa/qca/qca8k-8xxx.c
++@@ -1572,9 +1572,16 @@ static int qca8k_pcs_config(struct phyli
++ 
++ 	val |= QCA8K_SGMII_EN_SD;
++ 
++-	if (priv->ports_config.sgmii_enable_pll)
+++	if (priv->ports_config.sgmii_enable_pll) {
++ 		val |= QCA8K_SGMII_EN_PLL | QCA8K_SGMII_EN_RX |
++ 		       QCA8K_SGMII_EN_TX;
+++	} else if (priv->switch_id == QCA8K_ID_QCA8327) {
+++		/* The SGMII port of the QCA8327 passes no traffic with these
+++		 * enabled, and the switch can come out of reset with them set.
+++		 */
+++		val &= ~(QCA8K_SGMII_EN_PLL | QCA8K_SGMII_EN_RX |
+++			 QCA8K_SGMII_EN_TX);
+++	}
++ 
++ 	if (dsa_is_cpu_port(priv->ds, port)) {
++ 		/* CPU port, we're talking to the CPU MAC, be a PHY */
