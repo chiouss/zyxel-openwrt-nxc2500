@@ -10,7 +10,7 @@ import getopt
 import os
 import sys
 from pathlib import Path
-from shutil import rmtree
+from shutil import copyfile, rmtree
 from subprocess import run
 
 import yaml
@@ -235,6 +235,17 @@ def setup_feeds(profile):
             die(f"Error installing feed {name}")
 
 
+def install_keys():
+    # The images get the kernel modules from the repository on GitHub Pages,
+    # which is signed with the key in keys/. Trust it in every image, also
+    # when the tree signs its packages with another key, as local builds do.
+    dest = openwrt / "files/etc/apk/keys"
+    dest.mkdir(parents=True, exist_ok=True)
+    for key in sorted((base_dir / "keys").glob("*.pem")):
+        copyfile(key, dest / key.name)
+        print(f"Trust {key.name} in the images")
+
+
 def generate_config(profile):
     t, s, p = profile["target"], profile["subtarget"], profile["profile"]
     cfg = f"CONFIG_TARGET_{t}=y\nCONFIG_TARGET_{t}_{s}=y\n"
@@ -263,6 +274,7 @@ def configure(profiles):
 
     clean_tree()
     setup_feeds(profile)
+    install_keys()
     generate_config(profile)
 
 
