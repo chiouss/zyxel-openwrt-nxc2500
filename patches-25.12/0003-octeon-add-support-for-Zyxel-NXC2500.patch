@@ -63,40 +63,197 @@ Installation
 ------------
 OpenWrt keeps the Zyxel partition layout and uses the partitions of
 the Zyxel firmware:
-- p5: the first sector holds the Zyxel version header, which the
-  bootloader reads too and which is kept. The bootloader loads the
-  kernel from the second sector on: a legacy uImage of the
-  LZMA-compressed ELF kernel, like the Zyxel one.
+- p5: the bootloader loads the kernel from the second sector on: a
+  legacy uImage of the LZMA-compressed ELF kernel, like the Zyxel one.
+  The first sector holds the Zyxel version header, which the Zyxel
+  firmware reads and sysupgrade keeps.
 - p6: squashfs root file system, followed by the overlay.
 The bootloader, MyZyXEL, MRD and the Zyxel recovery kernel (p4) are
 not touched. The kernel command line is built into the kernel.
 sysupgrade writes the root file system and keeps the configuration
 with emmc.sh, so the octeon target now has the emmc feature.
 
-1. Connect to the serial console and enter the debug mode of the
-   bootloader during boot.
-2. Set the board and server addresses with ATNA and ATNS, then boot
-   the initramfs image from TFTP:
-     ATZZ tftpboot 0x20000000 openwrt-octeon-generic-zyxel_nxc2500-initramfs-kernel.bin
-     ATZZ bootoctlinux 0x20000000 numcores=2
-3. Copy the sysupgrade image to /tmp and install it:
+The initramfs-factory.bin image is a firmware image of the Zyxel
+firmware (its zld_fsmerge2 container, which the new
+scripts/zyxel-zld-image.py builds): the initramfs kernel for p5, with
+the version header and the model ids of the NXC2500 (09E1, 48E1). The
+Zyxel firmware upgrade checks its checksum and model ids and writes the
+kernel to p5 raw. A second, code entry is a short note written to /tmp:
+the Zyxel recovery kernel only takes an image with a kernel and a code
+entry when p6 holds no Zyxel file system, as after installing OpenWrt.
+
+1. Boot the initramfs image, in one of three ways:
+   - Upload the factory image as the new firmware in the Zyxel web
+     interface (Maintenance > File Manager > Firmware Package). The
+     device restarts into the OpenWrt initramfs, and keeps booting it
+     until the next step.
+   - Or upload it to the FTP server of the Zyxel recovery kernel, which
+     works with OpenWrt installed too: in the debug mode of the
+     bootloader, set the recovery options and boot it with
+       ATKZ -u -l 192.168.1.1
+       ATGO f
+     then put the factory image over FTP to that address.
+   - Or connect to the serial console, enter the debug mode of the
+     bootloader during boot, set the board and server addresses with
+     ATNA and ATNS, and boot the initramfs image from TFTP:
+       ATZZ tftpboot 0x20000000 openwrt-octeon-generic-zyxel_nxc2500-initramfs-kernel.bin
+       ATZZ bootoctlinux 0x20000000 numcores=2
+2. Copy the sysupgrade image to /tmp and install it:
      sysupgrade -n /tmp/openwrt-octeon-generic-zyxel_nxc2500-squashfs-sysupgrade.tar
 
 Signed-off-by: Mark Chiou <chiouss@gmail.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
+ scripts/zyxel-zld-image.py                    | 130 +++++++++
  target/linux/octeon/Makefile                  |   2 +-
  .../octeon/base-files/etc/board.d/01_network  |   3 +
  .../octeon/base-files/lib/preinit/01_sysinfo  |   3 +-
  .../octeon/base-files/lib/upgrade/platform.sh |  43 ++-
  target/linux/octeon/config-6.12               |   4 +
  .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 256 ++++++++++++++++++
- target/linux/octeon/image/Makefile            |  27 ++
+ target/linux/octeon/image/Makefile            |  57 ++++
  ...teon-set-the-netdev-device-tree-node.patch |  24 ++
- 8 files changed, 358 insertions(+), 4 deletions(-)
+ 9 files changed, 518 insertions(+), 4 deletions(-)
+ create mode 100755 scripts/zyxel-zld-image.py
  create mode 100644 target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
  create mode 100644 target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
 
+diff --git a/scripts/zyxel-zld-image.py b/scripts/zyxel-zld-image.py
+new file mode 100755
+index 0000000000..e6b507cbe0
+--- /dev/null
++++ b/scripts/zyxel-zld-image.py
+@@ -0,0 +1,130 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-only
++"""Build a Zyxel ZLD firmware image (zld_fsmerge2 container).
++
++This is the .bin format that the Zyxel ZLD firmware of the NXC2500 accepts
++for a firmware upgrade, from its web interface or the FTP server of its
++recovery kernel. zld_fsextract writes each entry to its destination: a
++/dev/mmcblk* partition other than the ones it mounts (p6, p7) is written
++raw from its start.
++
++All fields are big-endian:
++- file header (104 bytes): checksum, magic 0xdeadbeaf, format version
++  0x100, number of entries, up to five compatible model ids (the MRD's
++  product model, unused ones 0xffff), total length, offset of the first
++  file, header length (108: Zyxel's tool counts a pointer that isn't
++  written), entry length, capwap version, model name;
++- one 272-byte entry per file: type, flags, length, checksum, flash
++  offset, name, destination, version, build date;
++- the files, each padded to 4 bytes. A kernel entry starts with a
++  512-byte version header, which its length includes but its checksum
++  does not.
++Checksums are the MD5 digest folded to 32 bits: the sum of its four
++big-endian words, 0 replaced by 1. The image checksum covers everything
++after itself, with the version header zeroed; the version header then
++records the image and kernel checksums.
++"""
++
++import argparse
++import hashlib
++import os
++import struct
++import sys
++import time
++
++TYPES = {"bm": 1, "kernel": 2, "code": 3, "db": 4, "conf": 5, "wtp": 6}
++HEADER = struct.Struct(">IIHHH5HIHHH3H32s32s")
++ENTRY = struct.Struct(">HHIII64s128s32s32s")
++VERSION = struct.Struct(">64s64s64s32s32sIIIIH5H")
++VERSION_SIZE = 512
++MAGIC = 0xDEADBEAF
++MAX_MODELS = 5
++
++
++def checksum(data):
++    words = struct.unpack(">4I", hashlib.md5(data).digest())
++    return (sum(words) & 0xFFFFFFFF) or 1
++
++
++def text(value, size, what):
++    data = value.encode()
++    if len(data) >= size:
++        sys.exit("%s is longer than %d bytes: %s" % (what, size - 1, value))
++    return data
++
++
++def file_arg(value):
++    fields = value.split(":")
++    if len(fields) not in (3, 4) or fields[0] not in TYPES:
++        raise argparse.ArgumentTypeError("expected TYPE:FILE:DESTINATION[:NAME] with TYPE one of %s"
++                                         % ", ".join(TYPES))
++    if len(fields) == 3:
++        fields.append(os.path.basename(fields[1]))
++    return tuple(fields)
++
++
++def main():
++    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
++    p.add_argument("-o", "--output", required=True)
++    p.add_argument("--model-name", required=True, help="model name, e.g. NXC2500")
++    p.add_argument("--model", action="append", required=True,
++                   help="compatible product model id in hex (up to five)")
++    p.add_argument("--capwap-version", default="")
++    p.add_argument("--version", default="", help="version of each entry")
++    p.add_argument("--kernel-version", default="")
++    p.add_argument("--firmware-version", default="")
++    p.add_argument("--file", action="append", type=file_arg, required=True,
++                   metavar="TYPE:FILE:DESTINATION[:NAME]",
++                   help="entry to add, named after the file unless NAME is given; "
++                        "exactly one kernel entry is needed")
++    args = p.parse_args()
++
++    if len(args.model) > MAX_MODELS:
++        sys.exit("at most %d model ids" % MAX_MODELS)
++    models = [int(m, 16) for m in args.model] + [0xFFFF] * (MAX_MODELS - len(args.model))
++    if [f[0] for f in args.file].count("kernel") != 1:
++        sys.exit("exactly one kernel entry is needed: it carries the version header")
++
++    epoch = int(os.environ.get("SOURCE_DATE_EPOCH", time.time()))
++    date = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(epoch))
++
++    entries, blobs, kernel = [], [], None
++    for type_, path, dst, name in args.file:
++        with open(path, "rb") as f:
++            data = f.read()
++        csum = checksum(data)
++        if type_ == "kernel":
++            kernel = (len(blobs), csum)
++            data = bytes(VERSION_SIZE) + data
++        entries.append(ENTRY.pack(TYPES[type_], 0, len(data), csum, 0,
++                                  text(name, 64, "name"),
++                                  text(dst, 128, "destination"),
++                                  text(args.version, 32, "version"), text(date, 32, "date")))
++        blobs.append(data + bytes(-len(data) % 4))
++
++    first = HEADER.size + ENTRY.size * len(entries)
++    total = first + sum(len(b) for b in blobs)
++    model_name = text(args.model_name, 32, "model name")
++    capwap = text(args.capwap_version, 32, "capwap version")
++    image = bytearray(HEADER.pack(0, MAGIC, 0x100, len(entries), MAX_MODELS, *models, total,
++                                  first, HEADER.size + 4, ENTRY.size, 0, 0, 0, capwap, model_name))
++    image += b"".join(entries) + b"".join(blobs)
++
++    image_csum = checksum(bytes(image[4:]))
++    struct.pack_into(">I", image, 0, image_csum)
++
++    version = bytearray(VERSION_SIZE)
++    VERSION.pack_into(version, 0, b"",
++                      text("%s | %s" % (args.kernel_version, date), 64, "kernel version"),
++                      text("%s | %s" % (args.firmware_version, date), 64, "firmware version"),
++                      capwap, model_name, 0, kernel[1], image_csum, 0, MAX_MODELS, *models)
++    struct.pack_into(">I", version, VERSION_SIZE - 4, 115200)
++    offset = first + sum(len(b) for b in blobs[:kernel[0]])
++    image[offset:offset + VERSION_SIZE] = version
++
++    with open(args.output, "wb") as f:
++        f.write(image)
++
++
++if __name__ == "__main__":
++    main()
 diff --git a/target/linux/octeon/Makefile b/target/linux/octeon/Makefile
 index f31badfbb6..fd42c609f9 100644
 --- a/target/linux/octeon/Makefile
@@ -502,10 +659,10 @@ index 0000000000..b1b89a1157
 +/* CN3xxx USB block, CN6xxx has the UCTL one above */
 +/delete-node/ &usbn;
 diff --git a/target/linux/octeon/image/Makefile b/target/linux/octeon/image/Makefile
-index 7b20247f1f..7c211ae44e 100644
+index 7b20247f1f..ada44123fe 100644
 --- a/target/linux/octeon/image/Makefile
 +++ b/target/linux/octeon/image/Makefile
-@@ -14,6 +14,17 @@ define Build/strip-kernel
+@@ -14,6 +14,38 @@ define Build/strip-kernel
  	$(TARGET_CROSS)strip -R .notes $@ -o $@.stripped && mv $@.stripped $@
  endef
  
@@ -520,10 +677,31 @@ index 7b20247f1f..7c211ae44e 100644
 +	mv $@.new $@ && rm -f $@.lzma
 +endef
 +
++# Zyxel ZLD firmware image holding the kernel for partition 5, which the
++# Zyxel firmware upgrade accepts. Arguments: model name, then the product
++# model ids of the MRD that it may be installed on.
++# The Zyxel recovery kernel only takes an image with a kernel and a code
++# entry when partition 6 holds no Zyxel file system, as after installing
++# OpenWrt. The code entry is a short note written to /tmp, which does not
++# touch the flash.
++define Build/zyxel-zld-image
++	echo '$(VERSION_DIST) $(VERSION_NUMBER) $(REVISION) for the Zyxel $(word 1,$(1))' > $@.note
++	$(TOPDIR)/scripts/zyxel-zld-image.py -o $@.new \
++		--model-name $(word 1,$(1)) \
++		$(foreach model,$(wordlist 2,$(words $(1)),$(1)),--model $(model)) \
++		--capwap-version 1.00.03 \
++		--version '$(VERSION_NUMBER)' \
++		--kernel-version '$(LINUX_VERSION)' \
++		--firmware-version '$(VERSION_DIST) $(VERSION_NUMBER) $(REVISION)' \
++		--file kernel:$@:/dev/mmcblk0p5:openwrt-kernel.uimage \
++		--file code:$@.note:/tmp/openwrt-factory.txt:openwrt-factory.txt && \
++	mv $@.new $@ && rm -f $@.note
++endef
++
  DTS_DIR := $(DTS_DIR)/cavium-octeon
  
  define Device/Default
-@@ -120,4 +131,20 @@ define Device/cisco_vedge1000
+@@ -120,4 +152,29 @@ define Device/cisco_vedge1000
  endef
  TARGET_DEVICES += cisco_vedge1000
  
@@ -540,6 +718,15 @@ index 7b20247f1f..7c211ae44e 100644
 +  # stored where fstools looks for the overlay.
 +  IMAGE/sysupgrade.tar/squashfs := append-rootfs | \
 +	sysupgrade-tar rootfs=$$$$@ | append-metadata
++ifeq ($(IB),)
++ifneq ($(CONFIG_TARGET_ROOTFS_INITRAMFS),)
++  # For the Zyxel firmware upgrade: the initramfs kernel, booted from
++  # partition 5 like the Zyxel kernel.
++  ARTIFACTS := initramfs-factory.bin
++  ARTIFACT/initramfs-factory.bin := append-image initramfs-kernel.bin | \
++	patch-cmdline | zyxel-uimage-elf | zyxel-zld-image NXC2500 09E1 48E1
++endif
++endif
 +endef
 +TARGET_DEVICES += zyxel_nxc2500
 +

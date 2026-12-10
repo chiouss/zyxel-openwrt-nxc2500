@@ -117,17 +117,38 @@ OpenWrt keeps the Zyxel partition layout: the kernel goes to partition 5
 and the overlay to partition 6. The bootloader, MyZyXEL, MRD and the Zyxel
 recovery kernel are not touched.
 
-1. Connect to the serial console (115200 8N1) and enter the debug mode of the
-   bootloader during boot.
-2. Set the board and server addresses with `ATNA` and `ATNS`, then boot the
-   initramfs image from TFTP over port P1:
+1. Boot the OpenWrt initramfs, in one of three ways:
+   - **From the Zyxel web interface:** upload
+     `openwrt-octeon-generic-zyxel_nxc2500-initramfs-factory.bin` as the new
+     firmware under Maintenance > File Manager > Firmware Package. It is a
+     Zyxel firmware image holding the initramfs kernel, which the Zyxel
+     firmware writes to partition 5. The device restarts into the OpenWrt
+     initramfs and keeps booting it until step 2.
+   - **From the Zyxel recovery kernel:** this also works when OpenWrt is
+     already installed. Connect to the serial console (115200 8N1), enter the
+     debug mode of the bootloader during boot, then set the recovery options
+     (`-u` updates the firmware, `-l` sets its address) and boot it:
 
-   ```
-   ATZZ tftpboot 0x20000000 openwrt-octeon-generic-zyxel_nxc2500-initramfs-kernel.bin
-   ATZZ bootoctlinux 0x20000000 numcores=2
-   ```
+     ```
+     ATKZ -u -l 192.168.1.1
+     ATGO f
+     ```
 
-3. Copy the sysupgrade image to `/tmp` and install it:
+     When it asks for the firmware, upload the factory image over FTP in
+     binary mode to that address, on the port it names. It writes the
+     kernel and restarts into the OpenWrt initramfs. Logging in to the FTP
+     server without uploading makes it report "Wrong firmware format" once;
+     it then waits for the upload again.
+   - **Over TFTP:** connect to the serial console and enter the debug mode
+     of the bootloader during boot. Set the board and server addresses with
+     `ATNA` and `ATNS`, then boot the initramfs image over port P1:
+
+     ```
+     ATZZ tftpboot 0x20000000 openwrt-octeon-generic-zyxel_nxc2500-initramfs-kernel.bin
+     ATZZ bootoctlinux 0x20000000 numcores=2
+     ```
+
+2. Copy the sysupgrade image to `/tmp` and install it:
 
    ```sh
    sysupgrade -n /tmp/openwrt-octeon-generic-zyxel_nxc2500-squashfs-sysupgrade.tar
