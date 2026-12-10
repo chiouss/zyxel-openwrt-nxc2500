@@ -56,8 +56,9 @@ enables cleared (patch 704) and autonegotiation off in the OCTEON PCS
 Ports are named after the front panel (P1-P6, ge1-ge6 in the Zyxel
 firmware), lan1 to lan6. The NXC2500 is a network appliance, not a
 router, so like the Zyxel access points all ports are bridged into
-the LAN, which is a DHCP client, and all use the MAC address of the
-unit.
+the LAN, which is a DHCP client. As in the Zyxel firmware, port N gets
+the MAC address of the unit plus N - 1; the LAN keeps the address of
+the unit.
 
 Installation
 ------------
@@ -110,10 +111,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../octeon/base-files/lib/preinit/01_sysinfo  |   3 +-
  .../octeon/base-files/lib/upgrade/platform.sh |  43 ++-
  target/linux/octeon/config-6.12               |   4 +
- .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 256 ++++++++++++++++++
+ .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 269 ++++++++++++++++++
  target/linux/octeon/image/Makefile            |  57 ++++
  ...teon-set-the-netdev-device-tree-node.patch |  24 ++
- 9 files changed, 518 insertions(+), 4 deletions(-)
+ 9 files changed, 531 insertions(+), 4 deletions(-)
  create mode 100755 scripts/zyxel-zld-image.py
  create mode 100644 target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
  create mode 100644 target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
@@ -398,10 +399,10 @@ index 563388d592..e39a872cc0 100644
  CONFIG_OCTEON_ETHERNET=y
 diff --git a/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
 new file mode 100644
-index 0000000000..b1b89a1157
+index 0000000000..1de8fa2d95
 --- /dev/null
 +++ b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,269 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 +
 +/include/ "octeon_3xxx.dtsi"
@@ -493,6 +494,8 @@ index 0000000000..b1b89a1157
 +						label = "lan2";
 +						phy-mode = "gmii";
 +						phy-handle = <&swphy0>;
++						nvmem-cells = <&macaddr_mrd 1>;
++						nvmem-cell-names = "mac-address";
 +					};
 +
 +					port@2 {
@@ -500,6 +503,8 @@ index 0000000000..b1b89a1157
 +						label = "lan3";
 +						phy-mode = "gmii";
 +						phy-handle = <&swphy1>;
++						nvmem-cells = <&macaddr_mrd 2>;
++						nvmem-cell-names = "mac-address";
 +					};
 +
 +					port@3 {
@@ -507,6 +512,8 @@ index 0000000000..b1b89a1157
 +						label = "lan4";
 +						phy-mode = "gmii";
 +						phy-handle = <&swphy2>;
++						nvmem-cells = <&macaddr_mrd 3>;
++						nvmem-cell-names = "mac-address";
 +					};
 +
 +					port@4 {
@@ -514,6 +521,8 @@ index 0000000000..b1b89a1157
 +						label = "lan5";
 +						phy-mode = "gmii";
 +						phy-handle = <&swphy3>;
++						nvmem-cells = <&macaddr_mrd 4>;
++						nvmem-cell-names = "mac-address";
 +					};
 +
 +					port@5 {
@@ -521,6 +530,8 @@ index 0000000000..b1b89a1157
 +						label = "lan6";
 +						phy-mode = "gmii";
 +						phy-handle = <&swphy4>;
++						nvmem-cells = <&macaddr_mrd 5>;
++						nvmem-cell-names = "mac-address";
 +					};
 +				};
 +			};
@@ -548,7 +559,10 @@ index 0000000000..b1b89a1157
 +				ethernet@1 {
 +					compatible = "cavium,octeon-3860-pip-port";
 +					reg = <0x1>;
-+					/* same address as the switch ports, all are bridged */
++					/*
++					 * The Zyxel firmware gives port N (P1-P6) the
++					 * MRD address plus N - 1.
++					 */
 +					nvmem-cells = <&macaddr_mrd 0>;
 +					nvmem-cell-names = "mac-address";
 +					label = "lan1";
