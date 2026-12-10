@@ -134,7 +134,7 @@ code {{ font-size: 12px; word-break: break-all; color: var(--muted); }}
 <h1>Zyxel NXC2500 OpenWrt images</h1>
 <p class="lead">OpenWrt builds for the Zyxel NXC2500 from
 <a href="https://github.com/{e(repo)}">{e(repo)}</a>. Boot the initramfs first, by uploading
-the factory image in the Zyxel web interface or the initramfs image over TFTP, then install the
+the factory image in the Zyxel web interface or to the Zyxel recovery kernel, then install the
 sysupgrade image, as the README describes; upgrade with the sysupgrade image.</p>
 <p class="lead">The images install kernel modules (<code>kmod-*</code>) from the apk repository on
 this site under <code>targets/</code>, signed with

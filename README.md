@@ -117,7 +117,7 @@ OpenWrt keeps the Zyxel partition layout: the kernel goes to partition 5
 and the overlay to partition 6. The bootloader, MyZyXEL, MRD and the Zyxel
 recovery kernel are not touched.
 
-1. Boot the OpenWrt initramfs, in one of three ways:
+1. Boot the OpenWrt initramfs, in one of two ways:
    - **From the Zyxel web interface:** upload
      `openwrt-octeon-generic-zyxel_nxc2500-initramfs-factory.bin` as the new
      firmware under Maintenance > File Manager > Firmware Package. It is a
@@ -139,14 +139,6 @@ recovery kernel are not touched.
      kernel and restarts into the OpenWrt initramfs. Logging in to the FTP
      server without uploading makes it report "Wrong firmware format" once;
      it then waits for the upload again.
-   - **Over TFTP:** connect to the serial console and enter the debug mode
-     of the bootloader during boot. Set the board and server addresses with
-     `ATNA` and `ATNS`, then boot the initramfs image over port P1:
-
-     ```
-     ATZZ tftpboot 0x20000000 openwrt-octeon-generic-zyxel_nxc2500-initramfs-kernel.bin
-     ATZZ bootoctlinux 0x20000000 numcores=2
-     ```
 
 2. Copy the sysupgrade image to `/tmp` and install it:
 

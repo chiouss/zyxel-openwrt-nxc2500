@@ -190,8 +190,8 @@ jobs:
             sed -n '/supported models:$/,/^$/{/^- /p}' README.md
             echo
             echo "Check the downloads against \`sha256sums\`. Boot the initramfs first, by"
-            echo "uploading the factory image in the Zyxel web interface or the initramfs"
-            echo "image over TFTP, then install the sysupgrade image (see the README);"
+            echo "uploading the factory image in the Zyxel web interface or to the Zyxel"
+            echo "recovery kernel, then install the sysupgrade image (see the README);"
             echo "upgrade with the sysupgrade image. The \`kmods-*\` tarball holds the kernel modules of this"
             echo "kernel, which the image installs from the repository on GitHub Pages."
           } > notes.md
