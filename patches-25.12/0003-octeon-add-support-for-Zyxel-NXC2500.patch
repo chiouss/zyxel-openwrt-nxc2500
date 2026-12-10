@@ -62,62 +62,72 @@ the unit.
 
 Installation
 ------------
-OpenWrt keeps the Zyxel partition layout and uses the partitions of
-the Zyxel firmware:
-- p5: the bootloader loads the kernel from the second sector on: a
-  legacy uImage of the LZMA-compressed ELF kernel, like the Zyxel one.
-  The first sector holds the Zyxel version header, which the Zyxel
-  firmware reads and sysupgrade keeps.
-- p6: squashfs root file system, followed by the overlay.
-The bootloader, MyZyXEL, MRD and the Zyxel recovery kernel (p4) are
-not touched. The kernel command line is built into the kernel.
-sysupgrade writes the root file system and keeps the configuration
-with emmc.sh, so the octeon target now has the emmc feature.
+OpenWrt keeps the Zyxel partition table. It uses the kernel partition
+of the Zyxel firmware and its second firmware set, which the NXC2500
+does not use (dual image is off):
+- p5: the bootloader only boots p5. It loads the kernel from the
+  second sector on: a legacy uImage of the LZMA-compressed ELF kernel,
+  like the Zyxel one. The first sector holds the Zyxel version header,
+  which the Zyxel firmware reads and sysupgrade keeps.
+- p8 (kernel-2): the squashfs root file system.
+- p10 (db-2, 1 GiB): the overlay. fstools takes it from the partition
+  named rootfs_data, but the partitions of this MBR partition table
+  have no names: the new patch 706 names a partition after the
+  "volname" of its device tree node, which the device tree sets for
+  p10.
+The kernel command line is built into the kernel. sysupgrade writes the
+root file system and keeps the configuration on p10 with emmc.sh, so
+the octeon target now has the emmc feature.
 
-The initramfs-factory.bin image is a firmware image of the Zyxel
-firmware (its zld_fsmerge2 container, which the new
-scripts/zyxel-zld-image.py builds): the initramfs kernel for p5, with
-the version header and the model ids of the NXC2500 (09E1, 48E1). The
-Zyxel firmware upgrade checks its checksum and model ids and writes the
-kernel to p5 raw. A second, code entry is a short note written to /tmp:
-the Zyxel recovery kernel only takes an image with a kernel and a code
-entry when p6 holds no Zyxel file system, as after installing OpenWrt.
+The bootloader, MyZyXEL, MRD, the Zyxel recovery kernel (p4) and the
+Zyxel file systems on p6 and p7 are not touched. The recovery kernel
+never formats p6, and its firmware upgrade stops before writing
+anything when p6 or p7 can not be mounted as ext3: keeping them lets it
+install the Zyxel firmware again.
 
-1. Boot the initramfs image, in one of three ways:
-   - Upload the factory image as the new firmware in the Zyxel web
-     interface (Maintenance > File Manager > Firmware Package). The
-     device restarts into the OpenWrt initramfs, and keeps booting it
-     until the next step.
-   - Or upload it to the FTP server of the Zyxel recovery kernel, which
-     works with OpenWrt installed too: in the debug mode of the
-     bootloader, set the recovery options and boot it with
-       ATKZ -u -l 192.168.1.1
-       ATGO f
-     then put the factory image over FTP to that address.
-   - Or connect to the serial console, enter the debug mode of the
-     bootloader during boot, set the board and server addresses with
-     ATNA and ATNS, and boot the initramfs image from TFTP:
-       ATZZ tftpboot 0x20000000 openwrt-octeon-generic-zyxel_nxc2500-initramfs-kernel.bin
-       ATZZ bootoctlinux 0x20000000 numcores=2
-2. Copy the sysupgrade image to /tmp and install it:
-     sysupgrade -n /tmp/openwrt-octeon-generic-zyxel_nxc2500-squashfs-sysupgrade.tar
+The factory.bin image is a firmware image of the Zyxel firmware (its
+zld_fsmerge2 container, which the new scripts/zyxel-zld-image.py
+builds), with the version header and the model ids of the NXC2500
+(09E1, 48E1). The Zyxel firmware upgrade checks its checksum and model
+ids and writes its files raw, in order: the root file system to p8,
+64 KiB of zeros to p10, so that fstools makes a new overlay, and the
+kernel to p5 last. The initramfs-factory.bin image holds the initramfs
+kernel for p5 only, with a short note written to /tmp: the recovery
+kernel only takes an image with a kernel and a code entry when p6 holds
+no Zyxel file system.
+
+1. Upload the factory image as the new firmware in the Zyxel web
+   interface (Maintenance > File Manager > Firmware Package), or to the
+   FTP server of the Zyxel recovery kernel: in the debug mode of the
+   bootloader, set the recovery options and boot it with
+     ATKZ -u -l 192.168.1.1
+     ATGO f
+   then put the factory image over FTP to that address.
+2. Later upgrades use the sysupgrade image.
+
+To go back to the Zyxel firmware, upload its firmware image to the
+recovery kernel the same way.
 
 Signed-off-by: Mark Chiou <chiouss@gmail.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- scripts/zyxel-zld-image.py                    | 130 +++++++++
+ scripts/zyxel-zld-image.py                    | 130 ++++++++
  target/linux/octeon/Makefile                  |   2 +-
  .../octeon/base-files/etc/board.d/01_network  |   3 +
+ .../base-files/etc/board.d/05_compat-version  |  14 +
  .../octeon/base-files/lib/preinit/01_sysinfo  |   3 +-
- .../octeon/base-files/lib/upgrade/platform.sh |  43 ++-
+ .../octeon/base-files/lib/upgrade/platform.sh |  44 ++-
  target/linux/octeon/config-6.12               |   4 +
- .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 269 ++++++++++++++++++
- target/linux/octeon/image/Makefile            |  57 ++++
+ .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 280 ++++++++++++++++++
+ target/linux/octeon/image/Makefile            |  79 +++++
  ...teon-set-the-netdev-device-tree-node.patch |  24 ++
- 9 files changed, 531 insertions(+), 4 deletions(-)
+ ...-a-partition-after-its-firmware-node.patch |  45 +++
+ 11 files changed, 624 insertions(+), 4 deletions(-)
  create mode 100755 scripts/zyxel-zld-image.py
+ create mode 100755 target/linux/octeon/base-files/etc/board.d/05_compat-version
  create mode 100644 target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
  create mode 100644 target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
+ create mode 100644 target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch
 
 diff --git a/scripts/zyxel-zld-image.py b/scripts/zyxel-zld-image.py
 new file mode 100755
@@ -282,6 +292,26 @@ index 10af4e8d41..d45f48afd5 100644
  *)
  	ucidef_set_interfaces_lan_wan "eth0" "eth1"
  	;;
+diff --git a/target/linux/octeon/base-files/etc/board.d/05_compat-version b/target/linux/octeon/base-files/etc/board.d/05_compat-version
+new file mode 100755
+index 0000000000..5f8076a4e6
+--- /dev/null
++++ b/target/linux/octeon/base-files/etc/board.d/05_compat-version
+@@ -0,0 +1,14 @@
++. /lib/functions.sh
++. /lib/functions/uci-defaults.sh
++
++board_config_update
++
++case "$(board_name)" in
++zyxel,nxc2500)
++	ucidef_set_compat_version "2.0"
++	;;
++esac
++
++board_config_flush
++
++exit 0
 diff --git a/target/linux/octeon/base-files/lib/preinit/01_sysinfo b/target/linux/octeon/base-files/lib/preinit/01_sysinfo
 index 53ac1fe63a..4fc85533ac 100644
 --- a/target/linux/octeon/base-files/lib/preinit/01_sysinfo
@@ -297,10 +327,10 @@ index 53ac1fe63a..4fc85533ac 100644
  	esac
  
 diff --git a/target/linux/octeon/base-files/lib/upgrade/platform.sh b/target/linux/octeon/base-files/lib/upgrade/platform.sh
-index 62f97e86e4..ba7215476a 100755
+index 62f97e86e4..77279f2a44 100755
 --- a/target/linux/octeon/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/octeon/base-files/lib/upgrade/platform.sh
-@@ -45,8 +45,40 @@ platform_copy_config_helper() {
+@@ -45,8 +45,41 @@ platform_copy_config_helper() {
  	umount /mnt
  }
  
@@ -321,7 +351,8 @@ index 62f97e86e4..ba7215476a 100755
 +	dd if=/dev/zero of="$kernel" bs=512 seek=1 count=1
 +	sync
 +
-+	export EMMC_ROOT_DEV=/dev/mmcblk0p6
++	export EMMC_ROOT_DEV=/dev/mmcblk0p8
++	export EMMC_DATA_DEV=/dev/mmcblk0p10
 +	emmc_upgrade_tar "$tar_file"
 +	if [ "${EMMC_ROOTFS_BLOCKS:-0}" -eq 0 ]; then
 +		echo "Writing the root file system failed, not writing the kernel"
@@ -341,7 +372,7 @@ index 62f97e86e4..ba7215476a 100755
  	ubnt,erlite|\
  	ubnt,usg)
  		platform_copy_config_helper /dev/sda1 vfat
-@@ -118,9 +150,15 @@ platform_do_flash() {
+@@ -118,9 +151,15 @@ platform_do_flash() {
  platform_do_upgrade() {
  	local tar_file="$1"
  	local board=$(board_name)
@@ -358,7 +389,7 @@ index 62f97e86e4..ba7215476a 100755
  	if [ ! -b "${rootfs}" ] && [ "${board}" = "cisco,vedge1000" ]; then
  		# Default to the built-in USB disk for N821
  		rootfs="$(platform_get_n821_disk 2)"
-@@ -166,7 +204,8 @@ platform_check_image() {
+@@ -166,7 +205,8 @@ platform_check_image() {
  	ubnt,edgerouter-6p | \
  	ubnt,erlite | \
  	ubnt,usg | \
@@ -399,10 +430,10 @@ index 563388d592..e39a872cc0 100644
  CONFIG_OCTEON_ETHERNET=y
 diff --git a/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
 new file mode 100644
-index 0000000000..1de8fa2d95
+index 0000000000..1c8783f3e8
 --- /dev/null
 +++ b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,280 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 +
 +/include/ "octeon_3xxx.dtsi"
@@ -629,6 +660,17 @@ index 0000000000..1de8fa2d95
 +									};
 +								};
 +							};
++
++							/*
++							 * The overlay, on db-2 of the second set of the
++							 * Zyxel firmware, which the NXC2500 does not use
++							 * (dual image is off). The root file system is on
++							 * p8, kernel-2 of that set.
++							 */
++							block-partition-rootfs-data {
++								partno = <10>;
++								volname = "rootfs_data";
++							};
 +						};
 +					};
 +				};
@@ -673,10 +715,10 @@ index 0000000000..1de8fa2d95
 +/* CN3xxx USB block, CN6xxx has the UCTL one above */
 +/delete-node/ &usbn;
 diff --git a/target/linux/octeon/image/Makefile b/target/linux/octeon/image/Makefile
-index 7b20247f1f..ada44123fe 100644
+index 7b20247f1f..03a191ab30 100644
 --- a/target/linux/octeon/image/Makefile
 +++ b/target/linux/octeon/image/Makefile
-@@ -14,6 +14,38 @@ define Build/strip-kernel
+@@ -14,6 +14,57 @@ define Build/strip-kernel
  	$(TARGET_CROSS)strip -R .notes $@ -o $@.stripped && mv $@.stripped $@
  endef
  
@@ -691,15 +733,12 @@ index 7b20247f1f..ada44123fe 100644
 +	mv $@.new $@ && rm -f $@.lzma
 +endef
 +
-+# Zyxel ZLD firmware image holding the kernel for partition 5, which the
-+# Zyxel firmware upgrade accepts. Arguments: model name, then the product
-+# model ids of the MRD that it may be installed on.
-+# The Zyxel recovery kernel only takes an image with a kernel and a code
-+# entry when partition 6 holds no Zyxel file system, as after installing
-+# OpenWrt. The code entry is a short note written to /tmp, which does not
-+# touch the flash.
-+define Build/zyxel-zld-image
-+	echo '$(VERSION_DIST) $(VERSION_NUMBER) $(REVISION) for the Zyxel $(word 1,$(1))' > $@.note
++# Zyxel ZLD firmware image: the .bin that the Zyxel firmware upgrade and the
++# FTP server of the Zyxel recovery kernel accept. They write its files in
++# order; the kernel ($@, for partition 5) goes last. Arguments: model name,
++# then the product model ids of the MRD that it may be installed on. The
++# other files go before the call.
++define zyxel-zld-image
 +	$(TOPDIR)/scripts/zyxel-zld-image.py -o $@.new \
 +		--model-name $(word 1,$(1)) \
 +		$(foreach model,$(wordlist 2,$(words $(1)),$(1)),--model $(model)) \
@@ -707,15 +746,37 @@ index 7b20247f1f..ada44123fe 100644
 +		--version '$(VERSION_NUMBER)' \
 +		--kernel-version '$(LINUX_VERSION)' \
 +		--firmware-version '$(VERSION_DIST) $(VERSION_NUMBER) $(REVISION)' \
-+		--file kernel:$@:/dev/mmcblk0p5:openwrt-kernel.uimage \
-+		--file code:$@.note:/tmp/openwrt-factory.txt:openwrt-factory.txt && \
-+	mv $@.new $@ && rm -f $@.note
++		$(2) \
++		--file kernel:$@:/dev/mmcblk0p5:openwrt-kernel.uimage && \
++	mv $@.new $@
++endef
++
++# The installed system: the root file system for partition 8, then 64 KiB
++# of zeros for partition 10, so that fstools makes a new overlay there, then
++# the kernel, all written raw.
++define Build/zyxel-zld-factory
++	dd if=/dev/zero of=$@.zero bs=64k count=1
++	$(call zyxel-zld-image,$(1), \
++		--file code:$(IMAGE_ROOTFS):/dev/mmcblk0p8:openwrt-rootfs.squashfs \
++		--file code:$@.zero:/dev/mmcblk0p10:openwrt-overlay-reset.bin)
++	rm -f $@.zero
++endef
++
++# The initramfs kernel only. The Zyxel recovery kernel only takes an image
++# with a kernel and a code entry when partition 6 holds no Zyxel file system,
++# so the code entry is a short note written to /tmp, which does not touch
++# the flash.
++define Build/zyxel-zld-initramfs
++	echo '$(VERSION_DIST) $(VERSION_NUMBER) $(REVISION) for the Zyxel $(word 1,$(1))' > $@.note
++	$(call zyxel-zld-image,$(1), \
++		--file code:$@.note:/tmp/openwrt-factory.txt:openwrt-factory.txt)
++	rm -f $@.note
 +endef
 +
  DTS_DIR := $(DTS_DIR)/cavium-octeon
  
  define Device/Default
-@@ -120,4 +152,29 @@ define Device/cisco_vedge1000
+@@ -120,4 +171,32 @@ define Device/cisco_vedge1000
  endef
  TARGET_DEVICES += cisco_vedge1000
  
@@ -727,18 +788,21 @@ index 7b20247f1f..ada44123fe 100644
 +  KERNEL := kernel-bin | patch-cmdline | append-dtb-elf | zyxel-uimage-elf
 +  KERNEL_INITRAMFS := kernel-bin | append-dtb-elf
 +  KERNEL_DEPENDS := $$(wildcard $(DTS_DIR)/$(DEVICE_DTS).dts)
-+  CMDLINE := -root=/dev/mmcblk0p6 rootfstype=squashfs rootwait
-+  # No padding after the root file system: the configuration backup is
-+  # stored where fstools looks for the overlay.
++  CMDLINE := -root=/dev/mmcblk0p8 rootfstype=squashfs rootwait
++  DEVICE_COMPAT_VERSION := 2.0
++  DEVICE_COMPAT_MESSAGE := The root file system moved from partition 6 to \
++	partition 8 and the overlay to partition 10. Install the factory image \
++	from the Zyxel recovery kernel.
++  IMAGES += factory.bin
++  IMAGE/factory.bin := append-kernel | zyxel-zld-factory NXC2500 09E1 48E1
 +  IMAGE/sysupgrade.tar/squashfs := append-rootfs | \
 +	sysupgrade-tar rootfs=$$$$@ | append-metadata
 +ifeq ($(IB),)
 +ifneq ($(CONFIG_TARGET_ROOTFS_INITRAMFS),)
-+  # For the Zyxel firmware upgrade: the initramfs kernel, booted from
-+  # partition 5 like the Zyxel kernel.
++  # The initramfs kernel for partition 5, for the Zyxel firmware upgrade.
 +  ARTIFACTS := initramfs-factory.bin
 +  ARTIFACT/initramfs-factory.bin := append-image initramfs-kernel.bin | \
-+	patch-cmdline | zyxel-uimage-elf | zyxel-zld-image NXC2500 09E1 48E1
++	patch-cmdline | zyxel-uimage-elf | zyxel-zld-initramfs NXC2500 09E1 48E1
 +endif
 +endif
 +endef
@@ -775,3 +839,54 @@ index 0000000000..3757be5adc
 + 
 + 			INIT_DELAYED_WORK(&priv->port_periodic_work,
 + 					  cvm_oct_periodic_worker);
+diff --git a/target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch b/target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch
+new file mode 100644
+index 0000000000..2bebe08b55
+--- /dev/null
++++ b/target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch
+@@ -0,0 +1,45 @@
++From: Mark Chiou <chiouss@gmail.com>
++Date: Thu, 10 Dec 2026 10:00:00 +0800
++Subject: [PATCH] block: partitions: name a partition after its firmware node
++
++The partitions of an MBR partition table have no names, so a partition
++can not be found by its name, as fstools looks for the rootfs_data
++partition. The partition table defined in the device tree
++(OF_PARTITION) gives names, but needs the whole table in the device
++tree and PARTITION_ADVANCED.
++
++Take the name of a partition from the "volname" property of the
++firmware node that the legacy block-partition binding assigns to it.
++
++Signed-off-by: Mark Chiou <chiouss@gmail.com>
++--- a/block/partitions/core.c
+++++ b/block/partitions/core.c
++@@ -370,6 +370,7 @@
++ 	struct block_device *bdev;
++ 	const char *dname;
++ 	int err;
+++	const char *volname;
++ 
++ 	lockdep_assert_held(&disk->open_mutex);
++ 
++@@ -434,6 +435,20 @@
++ 	if (!pdev->fwnode && !pdev->of_node)
++ 		device_set_node(pdev, find_partition_fwnode(bdev));
++ 
+++	/*
+++	 * Name the partition after the "volname" of its firmware node, for
+++	 * partition tables without names like MBR.
+++	 */
+++	if (!fwnode_property_read_string(dev_fwnode(pdev), "volname",
+++					 &volname)) {
+++		if (!bdev->bd_meta_info)
+++			bdev->bd_meta_info = kzalloc(sizeof(*bdev->bd_meta_info),
+++						     GFP_KERNEL);
+++		if (bdev->bd_meta_info)
+++			strscpy(bdev->bd_meta_info->volname, volname,
+++				sizeof(bdev->bd_meta_info->volname));
+++	}
+++
++ 	/* delay uevent until 'holders' subdir is created */
++ 	dev_set_uevent_suppress(pdev, 1);
++ 	err = device_add(pdev);

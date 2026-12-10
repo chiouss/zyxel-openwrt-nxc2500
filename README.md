@@ -112,41 +112,64 @@ same kernel then reject its kernel modules until they're upgraded.
 
 ## Installing on the NXC2500
 
-OpenWrt keeps the Zyxel partition layout: the kernel goes to partition 5
-(after the Zyxel version header in its first sector), the root file system
-and the overlay to partition 6. The bootloader, MyZyXEL, MRD and the Zyxel
-recovery kernel are not touched.
+OpenWrt keeps the Zyxel partition table and uses the partitions that the
+Zyxel firmware leaves free:
 
-1. Boot the OpenWrt initramfs, in one of two ways:
-   - **From the Zyxel web interface:** upload
-     `openwrt-octeon-generic-zyxel_nxc2500-initramfs-factory.bin` as the new
-     firmware under Maintenance > File Manager > Firmware Package. It is a
-     Zyxel firmware image holding the initramfs kernel, which the Zyxel
-     firmware writes to partition 5. The device restarts into the OpenWrt
-     initramfs and keeps booting it until step 2.
-   - **From the Zyxel recovery kernel:** this also works when OpenWrt is
-     already installed. Connect to the serial console (115200 8N1), enter the
-     debug mode of the bootloader during boot, then set the recovery options
-     (`-u` updates the firmware, `-l` sets its address) and boot it:
+| Partition | Zyxel firmware | OpenWrt |
+|---|---|---|
+| 5 | kernel | kernel, after the Zyxel version header in the first sector (the only partition the bootloader boots) |
+| 6, 7 | code and configuration (ext3) | not touched |
+| 8 | second kernel, unused | squashfs root file system |
+| 10 | second configuration, unused | overlay (1 GiB) |
 
-     ```
-     ATKZ -u -l 192.168.1.1
-     ATGO f
-     ```
+The bootloader, MyZyXEL, MRD, the Zyxel recovery kernel and the Zyxel file
+systems on partitions 6 and 7 are not touched, so the Zyxel firmware can be
+installed again from the recovery kernel.
 
-     When it asks for the firmware, upload the factory image over FTP in
-     binary mode to that address, on the port it names. It writes the
-     kernel and restarts into the OpenWrt initramfs. Logging in to the FTP
-     server without uploading makes it report "Wrong firmware format" once;
-     it then waits for the upload again.
+Install the factory image,
+`openwrt-octeon-generic-zyxel_nxc2500-squashfs-factory.bin`, in one of two
+ways. It's a Zyxel firmware image that writes the root file system, a new
+overlay and the kernel, so the device restarts into the installed OpenWrt.
 
-2. Copy the sysupgrade image to `/tmp` and install it:
+- **From the Zyxel web interface:** upload it as the new firmware under
+  Maintenance > File Manager > Firmware Package.
+- **From the Zyxel recovery kernel:** this also works when OpenWrt is already
+  installed. Connect to the serial console (115200 8N1), enter the debug mode
+  of the bootloader during boot, then set the recovery options (`-u` updates
+  the firmware, `-l` sets its address) and boot it:
 
-   ```sh
-   sysupgrade -n /tmp/openwrt-octeon-generic-zyxel_nxc2500-squashfs-sysupgrade.tar
-   ```
+  ```
+  ATKZ -u -l 192.168.1.1
+  ATGO f
+  ```
+
+  When it asks for the firmware, upload the factory image over FTP in binary
+  mode to that address, on the port it names. Logging in to the FTP server
+  without uploading makes it report "Wrong firmware format" once; it then
+  waits for the upload again.
 
 Later upgrades use the sysupgrade image, from `sysupgrade` or LuCI.
+
+### Moving from the earlier layout
+
+Releases before the factory image kept the root file system and the overlay
+on partition 6. Their sysupgrade refuses the new image ("The root file system
+moved from partition 6 to partition 8"); don't force it. Back up the settings,
+install the factory image from the recovery kernel, then restore them.
+
+The Zyxel recovery kernel never formats partition 6, and refuses to install
+the Zyxel firmware while partition 6 isn't ext3. Once OpenWrt runs from
+partition 8, make it ext3 again, so that the Zyxel firmware can be installed
+later:
+
+```sh
+apk add e2fsprogs
+mke2fs -t ext3 /dev/mmcblk0p6
+```
+
+### Going back to the Zyxel firmware
+
+Upload the Zyxel firmware image (`.bin`) to the recovery kernel as above.
 
 ## Changing the patches
 

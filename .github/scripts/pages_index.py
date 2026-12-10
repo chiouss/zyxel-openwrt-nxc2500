@@ -54,7 +54,8 @@ def releases():
 
 
 def kind(name):
-    for k in ("sysupgrade", "factory", "initramfs"):
+    # initramfs-factory.bin is an initramfs image, not the factory image.
+    for k in ("sysupgrade", "initramfs", "factory"):
         if k in name:
             return k
     return "other"
@@ -133,9 +134,9 @@ code {{ font-size: 12px; word-break: break-all; color: var(--muted); }}
 <body>
 <h1>Zyxel NXC2500 OpenWrt images</h1>
 <p class="lead">OpenWrt builds for the Zyxel NXC2500 from
-<a href="https://github.com/{e(repo)}">{e(repo)}</a>. Boot the initramfs first, by uploading
-the factory image in the Zyxel web interface or to the Zyxel recovery kernel, then install the
-sysupgrade image, as the README describes; upgrade with the sysupgrade image.</p>
+<a href="https://github.com/{e(repo)}">{e(repo)}</a>. Install the factory image from the Zyxel
+web interface or the Zyxel recovery kernel, as the README describes; upgrade with the
+sysupgrade image.</p>
 <p class="lead">The images install kernel modules (<code>kmod-*</code>) from the apk repository on
 this site under <code>targets/</code>, signed with
 <a href="zyxel-openwrt-nxc2500.pem">this key</a>, and everything else from the OpenWrt
