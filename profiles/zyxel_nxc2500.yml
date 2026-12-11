@@ -5,8 +5,9 @@ subtarget: generic
 description: Build image for the Zyxel NXC2500
 include:
   - release
-# The initramfs kernel is the first installation step: boot it from the
-# bootloader with TFTP, then install the sysupgrade image from it.
+# The initramfs kernel runs OpenWrt from RAM without touching the root file
+# system: initramfs-factory.bin installs it from the Zyxel firmware or its
+# recovery kernel, as the factory image does (see the README).
 #
 # The kernel has another vermagic than the release's, so the image takes its
 # kernel modules from this repository's GitHub Pages, where the Publish

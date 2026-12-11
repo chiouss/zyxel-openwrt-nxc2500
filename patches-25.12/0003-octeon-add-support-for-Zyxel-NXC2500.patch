@@ -4,11 +4,11 @@ Date: Tue, 8 Dec 2026 20:30:06 +0800
 Subject: [PATCH] octeon: add support for Zyxel NXC2500
 
 The Zyxel NXC2500 is a wireless LAN controller based on a Cavium OCTEON
-II CN6120 with six Gigabit Ethernet ports.
+II CN6020 with six Gigabit Ethernet ports.
 
 Hardware
 --------
-SoC:     Cavium OCTEON II CN6120, 2 cores at 600 MHz, IO clock 400 MHz
+SoC:     Cavium OCTEON II CN6020, 2 cores at 600 MHz, IO clock 400 MHz
 RAM:     1 GiB DDR3
 FLASH:   eMMC, 4G (all bootloader stages, MRD, Zyxel firmware), no NOR
 ETH:     GMX1 in SGMII mode on QLM0:
@@ -19,6 +19,10 @@ RTC:     NXP PCF8563 on TWSI0
 USB:     1x USB 2.0
 UART:    115200 8N1
 Other:   Altera CPLD on boot bus CS7 (switch reset, system LED)
+
+The bootloader and Linux show the SoC as a CN6120: they name every
+CN60xx, a CN61xx with half the L2 cache, a CN61xx. The Zyxel product
+specification lists a CN6020.
 
 The board boots from the eMMC: an OCTEON stage 1 loader starts a
 generic OCTEON SDK 2.3.0 U-Boot, which loads Zyxel's stage 3 U-Boot
@@ -65,6 +69,14 @@ firmware does: the right one (amber) is on while the port has a link,
 the left one (green) blinks on traffic. The netdev trigger hands both to
 the switch. P1 is on the AR8033 PHY, which drives its LEDs itself, as
 in the Zyxel firmware.
+
+The SYS LED is bits 3:2 of the second CPLD register, as one value: 0
+off, 1 green blinking (the CPLD blinks it), 2 red, 3 green. The device
+tree describes the bits as the GPIO LEDs green:status and red:status,
+and a new octeon /etc/diag.sh sets them as the Zyxel firmware does:
+blinking green while booting, green when up, red in failsafe mode and
+fast blinking red during a sysupgrade. The other octeon boards keep
+the generic behaviour.
 
 Installation
 ------------
@@ -119,20 +131,22 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  scripts/zyxel-zld-image.py                    | 130 ++++++
  target/linux/octeon/Makefile                  |   2 +-
- .../octeon/base-files/etc/board.d/01_leds     |  24 ++
+ .../octeon/base-files/etc/board.d/01_leds     |  24 +
  .../octeon/base-files/etc/board.d/01_network  |   3 +
  .../base-files/etc/board.d/05_compat-version  |  14 +
+ target/linux/octeon/base-files/etc/diag.sh    |  87 ++++
  .../octeon/base-files/lib/preinit/01_sysinfo  |   3 +-
  .../octeon/base-files/lib/upgrade/platform.sh |  44 +-
  target/linux/octeon/config-6.12               |   4 +
- .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 380 ++++++++++++++++++
+ .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 415 ++++++++++++++++++
  target/linux/octeon/image/Makefile            |  79 ++++
- ...teon-set-the-netdev-device-tree-node.patch |  24 ++
- ...-a-partition-after-its-firmware-node.patch |  45 +++
- 12 files changed, 748 insertions(+), 4 deletions(-)
+ ...teon-set-the-netdev-device-tree-node.patch |  24 +
+ ...-a-partition-after-its-firmware-node.patch |  45 ++
+ 13 files changed, 870 insertions(+), 4 deletions(-)
  create mode 100755 scripts/zyxel-zld-image.py
  create mode 100755 target/linux/octeon/base-files/etc/board.d/01_leds
  create mode 100755 target/linux/octeon/base-files/etc/board.d/05_compat-version
+ create mode 100644 target/linux/octeon/base-files/etc/diag.sh
  create mode 100644 target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
  create mode 100644 target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
  create mode 100644 target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch
@@ -350,6 +364,99 @@ index 0000000000..5f8076a4e6
 +board_config_flush
 +
 +exit 0
+diff --git a/target/linux/octeon/base-files/etc/diag.sh b/target/linux/octeon/base-files/etc/diag.sh
+new file mode 100644
+index 0000000000..5bf58cc19f
+--- /dev/null
++++ b/target/linux/octeon/base-files/etc/diag.sh
+@@ -0,0 +1,87 @@
++#!/bin/sh
++# Copyright (C) 2006-2019 OpenWrt.org
++
++. /lib/functions.sh
++. /lib/functions/leds.sh
++
++boot="$(get_dt_led boot)"
++failsafe="$(get_dt_led failsafe)"
++running="$(get_dt_led running)"
++upgrade="$(get_dt_led upgrade)"
++
++set_led_state() {
++	status_led="$boot"
++
++	case "$1" in
++	preinit)
++		status_led_blink_preinit
++		;;
++	failsafe)
++		status_led_off
++		[ -n "$running" ] && {
++			status_led="$running"
++			status_led_off
++		}
++		status_led="$failsafe"
++		status_led_blink_failsafe
++		;;
++	preinit_regular)
++		status_led_blink_preinit_regular
++		;;
++	upgrade)
++		[ -n "$running" ] && {
++			status_led="$running"
++			status_led_off
++		}
++		status_led="$upgrade"
++		status_led_blink_preinit_regular
++		;;
++	done)
++		status_led_off
++		[ "$status_led" != "$running" ] && \
++			status_led_restore_trigger "boot"
++		[ -n "$running" ] && {
++			status_led="$running"
++			status_led_on
++		}
++		;;
++	esac
++}
++
++# The SYS LED of the Zyxel NXC2500 is one value of two CPLD bits (see its
++# device tree), set like the Zyxel firmware does: blinking green while it
++# boots, green when it runs, red when it fails, blinking red while it
++# upgrades.
++set_zyxel_nxc2500_state() {
++	local green=green:status red=red:status
++
++	case "$1" in
++	preinit|preinit_regular)
++		led_off $red
++		led_on $green
++		;;
++	failsafe)
++		led_off $green
++		led_on $red
++		;;
++	upgrade)
++		led_off $green
++		led_timer $red 50 50
++		;;
++	done)
++		led_on $red
++		led_on $green
++		;;
++	esac
++}
++
++set_state() {
++	case "$(board_name)" in
++	zyxel,nxc2500)
++		set_zyxel_nxc2500_state "$1"
++		return
++		;;
++	esac
++
++	[ -n "$boot" -o -n "$failsafe" -o -n "$running" -o -n "$upgrade" ] && set_led_state "$1"
++}
 diff --git a/target/linux/octeon/base-files/lib/preinit/01_sysinfo b/target/linux/octeon/base-files/lib/preinit/01_sysinfo
 index 53ac1fe63a..4fc85533ac 100644
 --- a/target/linux/octeon/base-files/lib/preinit/01_sysinfo
@@ -468,10 +575,10 @@ index 563388d592..e39a872cc0 100644
  CONFIG_OCTEON_ETHERNET=y
 diff --git a/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
 new file mode 100644
-index 0000000000..8552f60e3c
+index 0000000000..96d1bbd78a
 --- /dev/null
 +++ b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,415 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 +
 +/include/ "octeon_3xxx.dtsi"
@@ -489,6 +596,28 @@ index 0000000000..8552f60e3c
 +		serial0 = &uart0;
 +	};
 +
++	/*
++	 * The SYS LED: green alone blinks green, red alone is red, both are
++	 * green. /etc/diag.sh sets them as the Zyxel firmware does.
++	 */
++	leds {
++		compatible = "gpio-leds";
++
++		led-0 {
++			gpios = <&cpld1 2 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_STATUS;
++			default-state = "keep";
++		};
++
++		led-1 {
++			gpios = <&cpld1 3 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_RED>;
++			function = LED_FUNCTION_STATUS;
++			default-state = "keep";
++		};
++	};
++
 +	soc@0 {
 +		/*
 +		 * Register 0 of the Altera CPLD on boot bus chip select 7, as
@@ -498,6 +627,19 @@ index 0000000000..8552f60e3c
 +		cpld0: gpio@1d000000 {
 +			compatible = "wd,mbl-gpio";
 +			reg = <0x0 0x1d000000 0x0 0x1>;
++			reg-names = "dat";
++			gpio-controller;
++			#gpio-cells = <2>;
++		};
++
++		/*
++		 * Register 1 of the CPLD. Bits 3:2 drive the SYS LED as one
++		 * value: 0 off, 1 green blinking (the CPLD blinks it), 2 red,
++		 * 3 green.
++		 */
++		cpld1: gpio@1d000001 {
++			compatible = "wd,mbl-gpio";
++			reg = <0x0 0x1d000001 0x0 0x1>;
 +			reg-names = "dat";
 +			gpio-controller;
 +			#gpio-cells = <2>;
@@ -853,7 +995,7 @@ index 0000000000..8552f60e3c
 +/* CN3xxx USB block, CN6xxx has the UCTL one above */
 +/delete-node/ &usbn;
 diff --git a/target/linux/octeon/image/Makefile b/target/linux/octeon/image/Makefile
-index 7b20247f1f..03a191ab30 100644
+index 7b20247f1f..d0b1b05a20 100644
 --- a/target/linux/octeon/image/Makefile
 +++ b/target/linux/octeon/image/Makefile
 @@ -14,6 +14,57 @@ define Build/strip-kernel
@@ -922,7 +1064,7 @@ index 7b20247f1f..03a191ab30 100644
 +  DEVICE_VENDOR := Zyxel
 +  DEVICE_MODEL := NXC2500
 +  DEVICE_DTS := cn60xx_zyxel_nxc2500
-+  DEVICE_PACKAGES += kmod-dsa-qca8k kmod-phy-qca83xx kmod-rtc-pcf8563
++  DEVICE_PACKAGES += kmod-dsa-qca8k kmod-leds-gpio kmod-phy-qca83xx kmod-rtc-pcf8563
 +  KERNEL := kernel-bin | patch-cmdline | append-dtb-elf | zyxel-uimage-elf
 +  KERNEL_INITRAMFS := kernel-bin | append-dtb-elf
 +  KERNEL_DEPENDS := $$(wildcard $(DTS_DIR)/$(DEVICE_DTS).dts)
