@@ -60,6 +60,12 @@ the LAN, which is a DHCP client. As in the Zyxel firmware, port N gets
 the MAC address of the unit plus N - 1; the LAN keeps the address of
 the unit.
 
+The two LEDs of the switch ports (P2-P6) are set up as the Zyxel
+firmware does: the right one (amber) is on while the port has a link,
+the left one (green) blinks on traffic. The netdev trigger hands both to
+the switch. P1 is on the AR8033 PHY, which drives its LEDs itself, as
+in the Zyxel firmware.
+
 Installation
 ------------
 OpenWrt keeps the Zyxel partition table. It uses the kernel partition
@@ -111,19 +117,21 @@ recovery kernel the same way.
 Signed-off-by: Mark Chiou <chiouss@gmail.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- scripts/zyxel-zld-image.py                    | 130 ++++++++
+ scripts/zyxel-zld-image.py                    | 130 ++++++
  target/linux/octeon/Makefile                  |   2 +-
+ .../octeon/base-files/etc/board.d/01_leds     |  24 ++
  .../octeon/base-files/etc/board.d/01_network  |   3 +
  .../base-files/etc/board.d/05_compat-version  |  14 +
  .../octeon/base-files/lib/preinit/01_sysinfo  |   3 +-
- .../octeon/base-files/lib/upgrade/platform.sh |  44 ++-
+ .../octeon/base-files/lib/upgrade/platform.sh |  44 +-
  target/linux/octeon/config-6.12               |   4 +
- .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 280 ++++++++++++++++++
- target/linux/octeon/image/Makefile            |  79 +++++
+ .../cavium-octeon/cn60xx_zyxel_nxc2500.dts    | 380 ++++++++++++++++++
+ target/linux/octeon/image/Makefile            |  79 ++++
  ...teon-set-the-netdev-device-tree-node.patch |  24 ++
  ...-a-partition-after-its-firmware-node.patch |  45 +++
- 11 files changed, 624 insertions(+), 4 deletions(-)
+ 12 files changed, 748 insertions(+), 4 deletions(-)
  create mode 100755 scripts/zyxel-zld-image.py
+ create mode 100755 target/linux/octeon/base-files/etc/board.d/01_leds
  create mode 100755 target/linux/octeon/base-files/etc/board.d/05_compat-version
  create mode 100644 target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
  create mode 100644 target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
@@ -278,6 +286,36 @@ index f31badfbb6..fd42c609f9 100644
  CPU_TYPE:=octeonplus
  
  KERNEL_PATCHVER:=6.12
+diff --git a/target/linux/octeon/base-files/etc/board.d/01_leds b/target/linux/octeon/base-files/etc/board.d/01_leds
+new file mode 100755
+index 0000000000..de0ee4df92
+--- /dev/null
++++ b/target/linux/octeon/base-files/etc/board.d/01_leds
+@@ -0,0 +1,24 @@
++. /lib/functions.sh
++. /lib/functions/uci-defaults.sh
++
++board_config_update
++
++case "$(board_name)" in
++zyxel,nxc2500)
++	# The switch LEDs are named after the Octeon MDIO bus the switch is on.
++	# Like the Zyxel firmware: the right LED (amber) shows the link, the
++	# left one (green) blinks on traffic. P1 (lan1) is on the AR8033 PHY,
++	# which drives its LEDs itself.
++	for port in 0 1 2 3 4; do
++		lan="lan$((port + 2))"
++		ucidef_set_led_netdev "${lan}_link" "${lan} link" \
++			"8001180000001800:0$port:amber:lan" "$lan" "link_10 link_100 link_1000"
++		ucidef_set_led_netdev "${lan}_act" "${lan} activity" \
++			"8001180000001800:0$port:green:lan" "$lan" "tx rx"
++	done
++	;;
++esac
++
++board_config_flush
++
++exit 0
 diff --git a/target/linux/octeon/base-files/etc/board.d/01_network b/target/linux/octeon/base-files/etc/board.d/01_network
 index 10af4e8d41..d45f48afd5 100644
 --- a/target/linux/octeon/base-files/etc/board.d/01_network
@@ -430,15 +468,16 @@ index 563388d592..e39a872cc0 100644
  CONFIG_OCTEON_ETHERNET=y
 diff --git a/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
 new file mode 100644
-index 0000000000..1c8783f3e8
+index 0000000000..8552f60e3c
 --- /dev/null
 +++ b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,380 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 +
 +/include/ "octeon_3xxx.dtsi"
 +
 +#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
 +
 +/ {
 +	compatible = "zyxel,nxc2500";
@@ -527,6 +566,29 @@ index 0000000000..1c8783f3e8
 +						phy-handle = <&swphy0>;
 +						nvmem-cells = <&macaddr_mrd 1>;
 +						nvmem-cell-names = "mac-address";
++
++						/*
++						 * As the Zyxel firmware: the right LED (amber)
++						 * shows the link, the left one (green) traffic.
++						 */
++						leds {
++							#address-cells = <1>;
++							#size-cells = <0>;
++
++							led@0 {
++								reg = <0>;
++								color = <LED_COLOR_ID_AMBER>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++
++							led@1 {
++								reg = <1>;
++								color = <LED_COLOR_ID_GREEN>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++						};
 +					};
 +
 +					port@2 {
@@ -536,6 +598,25 @@ index 0000000000..1c8783f3e8
 +						phy-handle = <&swphy1>;
 +						nvmem-cells = <&macaddr_mrd 2>;
 +						nvmem-cell-names = "mac-address";
++
++						leds {
++							#address-cells = <1>;
++							#size-cells = <0>;
++
++							led@0 {
++								reg = <0>;
++								color = <LED_COLOR_ID_AMBER>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++
++							led@1 {
++								reg = <1>;
++								color = <LED_COLOR_ID_GREEN>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++						};
 +					};
 +
 +					port@3 {
@@ -545,6 +626,25 @@ index 0000000000..1c8783f3e8
 +						phy-handle = <&swphy2>;
 +						nvmem-cells = <&macaddr_mrd 3>;
 +						nvmem-cell-names = "mac-address";
++
++						leds {
++							#address-cells = <1>;
++							#size-cells = <0>;
++
++							led@0 {
++								reg = <0>;
++								color = <LED_COLOR_ID_AMBER>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++
++							led@1 {
++								reg = <1>;
++								color = <LED_COLOR_ID_GREEN>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++						};
 +					};
 +
 +					port@4 {
@@ -554,6 +654,25 @@ index 0000000000..1c8783f3e8
 +						phy-handle = <&swphy3>;
 +						nvmem-cells = <&macaddr_mrd 4>;
 +						nvmem-cell-names = "mac-address";
++
++						leds {
++							#address-cells = <1>;
++							#size-cells = <0>;
++
++							led@0 {
++								reg = <0>;
++								color = <LED_COLOR_ID_AMBER>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++
++							led@1 {
++								reg = <1>;
++								color = <LED_COLOR_ID_GREEN>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++						};
 +					};
 +
 +					port@5 {
@@ -563,6 +682,25 @@ index 0000000000..1c8783f3e8
 +						phy-handle = <&swphy4>;
 +						nvmem-cells = <&macaddr_mrd 5>;
 +						nvmem-cell-names = "mac-address";
++
++						leds {
++							#address-cells = <1>;
++							#size-cells = <0>;
++
++							led@0 {
++								reg = <0>;
++								color = <LED_COLOR_ID_AMBER>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++
++							led@1 {
++								reg = <1>;
++								color = <LED_COLOR_ID_GREEN>;
++								function = LED_FUNCTION_LAN;
++								default-state = "keep";
++							};
++						};
 +					};
 +				};
 +			};
