@@ -2,7 +2,7 @@ name: Build
 
 # Builds every device profile at one commit and keeps the images as
 # artifacts of the calling run, one artifact per profile. Called by
-# verify.yml for pull requests and by publish.yml after a merge.
+# verify.yml for pull requests and by publish.yml for a release.
 #
 # With the APK_SIGNING_KEY secret, the build signs its packages with that
 # key, the image trusts it, and the kernel modules are kept as well, as a

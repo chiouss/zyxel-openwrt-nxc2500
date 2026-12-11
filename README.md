@@ -6,7 +6,9 @@ which builds the Zyxel access points: the NXC2500 needs kernel options that
 the OpenWrt release kernel doesn't have, so its images can't use the release's
 kernel modules and get their own (see [Kernel modules](#kernel-modules)).
 Images are on the [releases](https://github.com/chiouss/zyxel-openwrt-nxc2500/releases)
-and the [download page](https://chiouss.github.io/zyxel-openwrt-nxc2500/). The layout follows TIP
+and the [download page](https://chiouss.github.io/zyxel-openwrt-nxc2500/), built once a day when
+`main` changed the images; run the Publish workflow by hand for a release
+sooner. The layout follows TIP
 OpenWiFi's [wlan-ap](https://github.com/Telecominfraproject/wlan-ap): a pinned
 OpenWrt release, a patch series on top, and per-device profiles.
 
