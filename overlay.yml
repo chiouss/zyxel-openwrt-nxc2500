@@ -1,0 +1,17 @@
+# Settings of this overlay for the framework in build/ (see its README),
+# which also pins the OpenWrt release.
+
+# git am series, applied on top of the release in this order
+patch_folders:
+  - patches-25.12
+
+# The download page and the release notes
+title: Zyxel NXC2500 OpenWrt images
+for: the Zyxel NXC2500
+install: >-
+  Install the factory image from the Zyxel web interface or the Zyxel
+  recovery kernel (see the README); upgrade with the sysupgrade image.
+
+# The kernel modules are published as an apk repository on GitHub Pages,
+# signed with the APK_SIGNING_KEY secret, whose public key this is
+kmods_key: keys/zyxel-openwrt-nxc2500.pem
