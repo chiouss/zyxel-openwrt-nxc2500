@@ -31,7 +31,7 @@ concurrency:
 jobs:
   verify:
     if: github.event.action != 'closed'
-    uses: chiouss/zyxel-openwrt-build/.github/workflows/verify.yml@d18de0eca40e02864eef03947cde3184c7de36ac # main
+    uses: chiouss/zyxel-openwrt-build/.github/workflows/verify.yml@dc5b29f6ad0c80b0e3ade46f43bdd1ebd063a855 # main
     # APK_SIGNING_KEY; pull requests from forks get none, so their images
     # trust a throwaway key and Publish doesn't reuse them.
     secrets: inherit
