@@ -31,6 +31,6 @@ jobs:
       actions: read
       pages: write
       id-token: write
-    uses: chiouss/zyxel-openwrt-build/.github/workflows/publish.yml@d18de0eca40e02864eef03947cde3184c7de36ac # main
+    uses: chiouss/zyxel-openwrt-build/.github/workflows/publish.yml@dc5b29f6ad0c80b0e3ade46f43bdd1ebd063a855 # main
     # APK_SIGNING_KEY signs the kernel modules.
     secrets: inherit

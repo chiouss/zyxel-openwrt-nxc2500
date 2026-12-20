@@ -17,4 +17,4 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    uses: chiouss/zyxel-openwrt-build/.github/workflows/pages.yml@d18de0eca40e02864eef03947cde3184c7de36ac # main
+    uses: chiouss/zyxel-openwrt-build/.github/workflows/pages.yml@dc5b29f6ad0c80b0e3ade46f43bdd1ebd063a855 # main
