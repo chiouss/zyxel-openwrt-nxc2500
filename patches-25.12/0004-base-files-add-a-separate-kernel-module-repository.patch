@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 19 insertions(+), 3 deletions(-)
 
 diff --git a/include/feeds.mk b/include/feeds.mk
-index f484a4e92b..c44a95f352 100644
+index f484a4e9..c44a95f3 100644
 --- a/include/feeds.mk
 +++ b/include/feeds.mk
 @@ -38,7 +38,7 @@ define FeedSourcesAppendOPKG
@@ -45,7 +45,7 @@ index f484a4e92b..c44a95f352 100644
  		$(if $(CONFIG_FEED_$(feed)), \
  			echo '$(if $(filter m,$(CONFIG_FEED_$(feed))),# )%U/packages/%A/$(feed)/packages.adb';)))) \
 diff --git a/include/version.mk b/include/version.mk
-index d1b1009a36..f4b10d8d66 100644
+index e66e86b3..b46c9d75 100644
 --- a/include/version.mk
 +++ b/include/version.mk
 @@ -16,6 +16,7 @@ PKG_CONFIG_DEPENDS += \
@@ -56,9 +56,9 @@ index d1b1009a36..f4b10d8d66 100644
  	CONFIG_VERSION_DIST \
  	CONFIG_VERSION_MANUFACTURER \
  	CONFIG_VERSION_MANUFACTURER_URL \
-@@ -35,6 +36,8 @@ VERSION_CODE:=$(if $(VERSION_CODE),$(VERSION_CODE),r33311-981c978eff)
+@@ -35,6 +36,8 @@ VERSION_CODE:=$(if $(VERSION_CODE),$(VERSION_CODE),r33553-be3d18fc70)
  VERSION_REPO:=$(call qstrip,$(CONFIG_VERSION_REPO))
- VERSION_REPO:=$(if $(VERSION_REPO),$(VERSION_REPO),https://downloads.openwrt.org/releases/25.12.6)
+ VERSION_REPO:=$(if $(VERSION_REPO),$(VERSION_REPO),https://downloads.openwrt.org/releases/25.12.7)
  
 +VERSION_KMODS_REPO:=$(call qstrip,$(CONFIG_VERSION_KMODS_REPO))
 +
@@ -66,7 +66,7 @@ index d1b1009a36..f4b10d8d66 100644
  VERSION_DIST:=$(if $(VERSION_DIST),$(VERSION_DIST),OpenWrt)
  VERSION_DIST_SANITIZED:=$(call sanitize,$(VERSION_DIST))
 diff --git a/package/base-files/Makefile b/package/base-files/Makefile
-index ad4b1edd8d..923b46227d 100644
+index ad4b1edd..923b4622 100644
 --- a/package/base-files/Makefile
 +++ b/package/base-files/Makefile
 @@ -121,7 +121,9 @@ endef
@@ -81,7 +81,7 @@ index ad4b1edd8d..923b46227d 100644
  	mkdir -p $(1)/etc/apk/keys
  	$(CP) $(BUILD_KEY_APK_PUB) $(1)/etc/apk/keys/
 diff --git a/package/base-files/image-config.in b/package/base-files/image-config.in
-index f309b14caf..0a0275cddd 100644
+index aea29c21..00ec8cc0 100644
 --- a/package/base-files/image-config.in
 +++ b/package/base-files/image-config.in
 @@ -217,6 +217,17 @@ if VERSIONOPT

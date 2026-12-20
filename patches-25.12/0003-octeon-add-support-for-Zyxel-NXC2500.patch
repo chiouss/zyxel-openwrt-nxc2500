@@ -153,7 +153,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 diff --git a/scripts/zyxel-zld-image.py b/scripts/zyxel-zld-image.py
 new file mode 100755
-index 0000000000..e6b507cbe0
+index 00000000..e6b507cb
 --- /dev/null
 +++ b/scripts/zyxel-zld-image.py
 @@ -0,0 +1,130 @@
@@ -288,7 +288,7 @@ index 0000000000..e6b507cbe0
 +if __name__ == "__main__":
 +    main()
 diff --git a/target/linux/octeon/Makefile b/target/linux/octeon/Makefile
-index f31badfbb6..fd42c609f9 100644
+index f31badfb..fd42c609 100644
 --- a/target/linux/octeon/Makefile
 +++ b/target/linux/octeon/Makefile
 @@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
@@ -302,7 +302,7 @@ index f31badfbb6..fd42c609f9 100644
  KERNEL_PATCHVER:=6.12
 diff --git a/target/linux/octeon/base-files/etc/board.d/01_leds b/target/linux/octeon/base-files/etc/board.d/01_leds
 new file mode 100755
-index 0000000000..de0ee4df92
+index 00000000..de0ee4df
 --- /dev/null
 +++ b/target/linux/octeon/base-files/etc/board.d/01_leds
 @@ -0,0 +1,24 @@
@@ -331,7 +331,7 @@ index 0000000000..de0ee4df92
 +
 +exit 0
 diff --git a/target/linux/octeon/base-files/etc/board.d/01_network b/target/linux/octeon/base-files/etc/board.d/01_network
-index 10af4e8d41..d45f48afd5 100644
+index 10af4e8d..d45f48af 100644
 --- a/target/linux/octeon/base-files/etc/board.d/01_network
 +++ b/target/linux/octeon/base-files/etc/board.d/01_network
 @@ -21,6 +21,9 @@ ubnt,edgerouter-6p)
@@ -346,7 +346,7 @@ index 10af4e8d41..d45f48afd5 100644
  	;;
 diff --git a/target/linux/octeon/base-files/etc/board.d/05_compat-version b/target/linux/octeon/base-files/etc/board.d/05_compat-version
 new file mode 100755
-index 0000000000..5f8076a4e6
+index 00000000..5f8076a4
 --- /dev/null
 +++ b/target/linux/octeon/base-files/etc/board.d/05_compat-version
 @@ -0,0 +1,14 @@
@@ -366,7 +366,7 @@ index 0000000000..5f8076a4e6
 +exit 0
 diff --git a/target/linux/octeon/base-files/etc/diag.sh b/target/linux/octeon/base-files/etc/diag.sh
 new file mode 100644
-index 0000000000..5bf58cc19f
+index 00000000..5bf58cc1
 --- /dev/null
 +++ b/target/linux/octeon/base-files/etc/diag.sh
 @@ -0,0 +1,87 @@
@@ -458,7 +458,7 @@ index 0000000000..5bf58cc19f
 +	[ -n "$boot" -o -n "$failsafe" -o -n "$running" -o -n "$upgrade" ] && set_led_state "$1"
 +}
 diff --git a/target/linux/octeon/base-files/lib/preinit/01_sysinfo b/target/linux/octeon/base-files/lib/preinit/01_sysinfo
-index 53ac1fe63a..4fc85533ac 100644
+index 53ac1fe6..4fc85533 100644
 --- a/target/linux/octeon/base-files/lib/preinit/01_sysinfo
 +++ b/target/linux/octeon/base-files/lib/preinit/01_sysinfo
 @@ -9,7 +9,8 @@ do_sysinfo_octeon() {
@@ -472,7 +472,7 @@ index 53ac1fe63a..4fc85533ac 100644
  	esac
  
 diff --git a/target/linux/octeon/base-files/lib/upgrade/platform.sh b/target/linux/octeon/base-files/lib/upgrade/platform.sh
-index 62f97e86e4..77279f2a44 100755
+index 62f97e86..77279f2a 100755
 --- a/target/linux/octeon/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/octeon/base-files/lib/upgrade/platform.sh
 @@ -45,8 +45,41 @@ platform_copy_config_helper() {
@@ -545,7 +545,7 @@ index 62f97e86e4..77279f2a44 100755
  		local rootfs_length=$(tar xf $tar_file $board_dir/root -O | wc -c 2> /dev/null)
  		[ "$kernel_length" = 0 -o "$rootfs_length" = 0 ] && {
 diff --git a/target/linux/octeon/config-6.12 b/target/linux/octeon/config-6.12
-index 563388d592..e39a872cc0 100644
+index 563388d5..e39a872c 100644
 --- a/target/linux/octeon/config-6.12
 +++ b/target/linux/octeon/config-6.12
 @@ -14,6 +14,7 @@ CONFIG_ATA=y
@@ -575,7 +575,7 @@ index 563388d592..e39a872cc0 100644
  CONFIG_OCTEON_ETHERNET=y
 diff --git a/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
 new file mode 100644
-index 0000000000..96d1bbd78a
+index 00000000..96d1bbd7
 --- /dev/null
 +++ b/target/linux/octeon/files/arch/mips/boot/dts/cavium-octeon/cn60xx_zyxel_nxc2500.dts
 @@ -0,0 +1,415 @@
@@ -995,7 +995,7 @@ index 0000000000..96d1bbd78a
 +/* CN3xxx USB block, CN6xxx has the UCTL one above */
 +/delete-node/ &usbn;
 diff --git a/target/linux/octeon/image/Makefile b/target/linux/octeon/image/Makefile
-index 7b20247f1f..d0b1b05a20 100644
+index 7b20247f..d0b1b05a 100644
 --- a/target/linux/octeon/image/Makefile
 +++ b/target/linux/octeon/image/Makefile
 @@ -14,6 +14,57 @@ define Build/strip-kernel
@@ -1091,7 +1091,7 @@ index 7b20247f1f..d0b1b05a20 100644
  $(eval $(call BuildImage))
 diff --git a/target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch b/target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
 new file mode 100644
-index 0000000000..3757be5adc
+index 00000000..3757be5a
 --- /dev/null
 +++ b/target/linux/octeon/patches-6.12/703-staging-octeon-set-the-netdev-device-tree-node.patch
 @@ -0,0 +1,24 @@
@@ -1121,7 +1121,7 @@ index 0000000000..3757be5adc
 + 					  cvm_oct_periodic_worker);
 diff --git a/target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch b/target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch
 new file mode 100644
-index 0000000000..2bebe08b55
+index 00000000..2bebe08b
 --- /dev/null
 +++ b/target/linux/octeon/patches-6.12/706-block-partitions-name-a-partition-after-its-firmware-node.patch
 @@ -0,0 +1,45 @@
